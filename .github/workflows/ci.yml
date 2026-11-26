@@ -20,7 +20,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: System packages
         run: >-
           sudo apt-get update &&
@@ -39,8 +39,8 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install numpy rank-bm25 markdown-it-py pytest ruff
@@ -62,8 +62,8 @@ jobs:
       matrix:
         python: ["3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Install GTK and the Python environment
@@ -81,9 +81,9 @@ jobs:
     runs-on: windows-latest
     needs: windows-core
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The Python libraries inside the installer are collected with the Python of the GTK runtime.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Install Inno Setup
@@ -127,7 +127,7 @@ jobs:
           $setup = Get-ChildItem packaging\dist\*.exe | Select-Object -First 1
           "{0}: {1:N1} MB" -f $setup.Name, ($setup.Length / 1MB)
           if ($setup.Length -lt $size / 8) { throw 'The installer is too small to contain the Python libraries.' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: istinbat-windows-setup
           path: packaging/dist/*.exe
@@ -143,8 +143,8 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Install Inno Setup
@@ -235,7 +235,7 @@ jobs:
               throw ("A library failed to import or a Visual C++ runtime DLL came from the machine instead of the " +
                      "installation (exit code $LASTEXITCODE); the list is above.")
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: dll-scan
@@ -251,8 +251,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Install everything
@@ -328,7 +328,7 @@ jobs:
               Get-Content $log
           }
           if ($failed) { exit 1 }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: launch-screenshots
