@@ -178,6 +178,8 @@ class Application(Adw.Application):
             application_icon=APP_ID,
             version=__version__,
             developer_name="AbuKaram01",
+            developers=["AbuKaram01"],
+            copyright="© 2026 AbuKaram01",
             website=_WEBSITE,
             issue_url=f"{_WEBSITE}/issues",
             comments=translate("about.comments"),
