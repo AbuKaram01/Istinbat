@@ -9,10 +9,12 @@ import re
 import subprocess
 import sys
 import sysconfig
+import tarfile
 import zipfile
 from pathlib import Path
 
 import pytest
+from llama_support import family, make_dll
 from packaging_support import BUNDLE, ROOT, make_executable, needs_pwsh
 
 
@@ -317,14 +319,19 @@ def make_pip_index(folder: Path, llama_tag: str) -> Path:
 
 
 def build_wheelhouse(
-    tmp_path: Path, target: Path, project: Path, minor: str, index: Path
+    tmp_path: Path, target: Path, project: Path, minor: str, index: Path, llama: str = "prebuilt",
+    env: dict | None = None,
 ) -> subprocess.CompletedProcess:
-    """Build-Wheelhouse for *project* (it must be for Python *minor*), with pip reading only the wheels in *index*."""
+    """Build-Wheelhouse for *project* (it must be for Python *minor*), with pip reading only the wheels in *index*.
+
+    *llama* is how llama-cpp-python is made: "prebuilt" takes the wheel in *index* (the tests' wheels are empty), and
+    "portable" compiles the sdist that is in it."""
     return run_bundle_script(
         tmp_path,
         f"$ok = Build-Wheelhouse -Target '{target}' -Python '{sys.executable}' -ProjectRoot '{project}' "
-        f"-ExpectMinor '{minor}' -PipArguments '--no-index','--find-links','{index}'\n"
+        f"-ExpectMinor '{minor}' -Llama {llama} -PipArguments '--no-index','--find-links','{index}'\n"
         f"Write-Output \"RESULT=$ok\"",
+        env=env,
     )
 
 
@@ -383,3 +390,156 @@ def test_a_wheelhouse_for_another_python_or_with_a_missing_library_is_refused_an
     foreign = build_wheelhouse(tmp_path, tmp_path / "foreign", project, minor, other)
     assert "RESULT=False" in foreign.stdout and "llama-cpp-python" in foreign.stdout, foreign.stdout
     assert not (tmp_path / "foreign").exists(), foreign.stdout
+
+
+# --- llama.cpp in the wheelhouse: compiled for every processor, and checked ----------------------------------------
+# A prebuilt llama-cpp-python for Windows was compiled for AVX-512 once, and stopped with "illegal instruction"
+# (0xC000001D) on an Intel Core i7-6820HQ. The wheelhouse now builds llama.cpp from its source with options that make a
+# family of CPU backends, and refuses a result that needs AVX-512. These tests give pip a small llama-cpp-python source
+# (its build backend writes the CMAKE_ARGS it was given into the wheel and ships the libraries a test chooses).
+
+FAKE_BACKEND = '''
+import os, zipfile
+
+def get_requires_for_build_wheel(config_settings=None):
+    return []
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    name = "llama_cpp_python-1.0-py3-none-any.whl"
+    here = os.path.dirname(os.path.abspath(__file__))
+    with zipfile.ZipFile(os.path.join(wheel_directory, name), "w") as wheel:
+        info = "llama_cpp_python-1.0.dist-info/"
+        wheel.writestr(info + "METADATA", "Metadata-Version: 2.1\\nName: llama-cpp-python\\nVersion: 1.0\\n")
+        wheel.writestr(
+            info + "WHEEL", "Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n"
+        )
+        wheel.writestr("llama_cpp_python-1.0.dist-info/RECORD", "")
+        wheel.writestr("llama_cpp/__init__.py", "")
+        wheel.writestr("llama_cpp/built_with.txt", os.environ.get("CMAKE_ARGS", "(none)") + "\\n")
+        libs = os.path.join(here, "libs")
+        for file in sorted(os.listdir(libs)):
+            wheel.write(os.path.join(libs, file), "llama_cpp/lib/" + file)
+    return name
+'''
+
+
+def make_llama_sdist(folder: Path, libraries: dict[str, bytes]) -> Path:
+    """llama_cpp_python-1.0.tar.gz: a source that "compiles" to a wheel with *libraries* in llama_cpp/lib."""
+    folder.mkdir(parents=True, exist_ok=True)
+    source = folder / "src" / "llama_cpp_python-1.0"
+    (source / "libs").mkdir(parents=True)
+    (source / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "fake_backend"\nbackend-path = ["."]\n\n'
+        '[project]\nname = "llama-cpp-python"\nversion = "1.0"\n', encoding="utf-8",
+    )
+    (source / "fake_backend.py").write_text(FAKE_BACKEND, encoding="utf-8")
+    for name, data in libraries.items():
+        (source / "libs" / name).write_bytes(data)
+    sdist = folder / "llama_cpp_python-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        archive.add(source, arcname="llama_cpp_python-1.0")
+    return sdist
+
+
+def make_llama_source_index(folder: Path, libraries: dict[str, bytes]) -> Path:
+    """The index of make_pip_index, but llama-cpp-python is only a source (no wheel for pip to take instead)."""
+    _, llama_tag = this_pythons_tag()
+    make_pip_index(folder, llama_tag)
+    for wheel in folder.glob("llama_cpp_python-*.whl"):
+        wheel.unlink()
+    make_llama_sdist(folder, libraries)
+    return folder
+
+
+def wheel_text(wheel: Path, name: str) -> str:
+    with zipfile.ZipFile(wheel) as archive:
+        return archive.read(name).decode("utf-8")
+
+
+@needs_pwsh
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="reading pyproject.toml needs tomllib")
+def test_llama_cpp_is_compiled_for_every_processor_and_the_caller_s_cmake_arguments_are_put_back(tmp_path):
+    minor, _ = this_pythons_tag()
+    index = make_llama_source_index(tmp_path / "index", family())
+    target = tmp_path / "out" / "wheelhouse"
+    project = make_project(tmp_path / "project")
+    result = run_bundle_script(
+        tmp_path,
+        "$env:CMAKE_ARGS = '-DGGML_CUDA=on'\n"
+        f"$ok = Build-Wheelhouse -Target '{target}' -Python '{sys.executable}' -ProjectRoot '{project}' "
+        f"-ExpectMinor '{minor}' -PipArguments '--no-index','--find-links','{index}'\n"
+        "Write-Output \"RESULT=$ok\"\nWrite-Output \"AFTER=$env:CMAKE_ARGS\"",
+    )
+    assert "RESULT=True" in result.stdout, result.stdout + result.stderr
+    built = wheel_text(next(target.glob("llama_cpp_python-*.whl")), "llama_cpp/built_with.txt")
+    # The options that make a family of CPU backends that is picked by what the processor has, in the wheel's folder.
+    for option in ("-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON", "-DGGML_CPU_ALL_VARIANTS=ON",
+                   "-DCMAKE_INSTALL_BINDIR=llama_cpp/lib", "-DCMAKE_INSTALL_LIBDIR=llama_cpp/lib"):
+        assert option in built, built
+    assert "GGML_CUDA" not in built
+    assert "AFTER=-DGGML_CUDA=on" in result.stdout, result.stdout
+    assert "portable (runs without AVX-512)" in result.stdout, result.stdout
+
+
+@needs_pwsh
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="reading pyproject.toml needs tomllib")
+def test_a_llama_cpp_that_needs_avx512_is_not_put_into_the_wheelhouse(tmp_path):
+    """The 0.3.38 wheel on PyPI's index: one ggml-cpu.dll, compiled for the build machine's AVX-512."""
+    minor, _ = this_pythons_tag()
+    index = make_llama_source_index(tmp_path / "index", {"ggml-cpu.dll": make_dll(avx=1, avx2=1, avx512=1)})
+    target = tmp_path / "out" / "wheelhouse"
+    result = build_wheelhouse(tmp_path, target, make_project(tmp_path / "project"), minor, index, llama="portable")
+    assert "RESULT=False" in result.stdout, result.stdout + result.stderr
+    assert "not portable" in result.stdout and "0xC000001D" in result.stdout, result.stdout
+    assert not target.exists() and not (tmp_path / "out" / "wheelhouse.partial").exists()
+
+
+@needs_pwsh
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="reading pyproject.toml needs tomllib")
+def test_a_prebuilt_llama_cpp_that_needs_avx512_is_used_but_with_a_warning(tmp_path):
+    minor, llama_tag = this_pythons_tag()
+    index = make_pip_index(tmp_path / "index", llama_tag)
+    (index / f"llama_cpp_python-1.0-{llama_tag}.whl").unlink()
+    with zipfile.ZipFile(index / f"llama_cpp_python-1.0-{llama_tag}.whl", "w") as wheel:
+        wheel.writestr(
+            "llama_cpp_python-1.0.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: llama-cpp-python\nVersion: 1.0\n",
+        )
+        wheel.writestr(
+            "llama_cpp_python-1.0.dist-info/WHEEL",
+            f"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: {llama_tag}\n",
+        )
+        wheel.writestr("llama_cpp_python-1.0.dist-info/RECORD", "")
+        wheel.writestr("llama_cpp/lib/ggml-cpu.dll", make_dll(avx512=1))
+    result = build_wheelhouse(
+        tmp_path, tmp_path / "out" / "wheelhouse", make_project(tmp_path / "project"), minor, index, llama="prebuilt"
+    )
+    assert "RESULT=True" in result.stdout, result.stdout + result.stderr
+    assert "NOT portable" in result.stdout + result.stderr and "without -PrebuiltLlama" in result.stdout + result.stderr
+
+
+def test_the_installer_build_compiles_llama_cpp_unless_it_is_told_to_take_the_prebuilt_one():
+    bundle = BUNDLE.read_text(encoding="utf-8")
+    definition = bundle.split("$script:PortableLlamaCmakeArguments = (")[1].split(")")[0]
+    options = re.findall(r"-D\S+?(?=\s|')", definition)
+    assert {"-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON", "-DGGML_CPU_ALL_VARIANTS=ON"} <= set(options), options
+    assert "[ValidateSet('portable', 'prebuilt')][string]$Llama = 'portable'" in bundle
+    build = (ROOT / "packaging" / "build-windows.ps1").read_text(encoding="utf-8")
+    assert "[switch]$PrebuiltLlama" in build
+    assert "-Llama $llama" in build and "'prebuilt'" in build and "'portable'" in build
+
+
+def test_the_installer_ships_the_check_that_the_install_script_runs_on_a_downloaded_wheel():
+    iss = (ROOT / "packaging" / "windows" / "istinbat.iss").read_text(encoding="utf-8")
+    assert r'scripts\llama_cpu_check.py"; DestDir: "{app}\scripts"' in iss
+    assert (ROOT / "scripts" / "llama_cpu_check.py").is_file()
+    install = (ROOT / "scripts" / "install-windows.ps1").read_text(encoding="utf-8")
+    # After a wheel from the wheelhouse and after a wheel from an index; not after a build on this machine.
+    assert install.count("Confirm-LlamaRunsHere") == 3          # its definition and the two calls
+    # An upgrade over an installation that has the old wheel: pip would keep it (same name), so the installer's own
+    # wheel is forced in, and that is tried before compiling one, which needs build tools that a user does not have.
+    replacing = install.split("function Install-LlamaFromWheelhouse")[1].split("function Confirm-LlamaRunsHere")[0]
+    assert "'--force-reinstall', '--no-deps'" in replacing and "--no-index" in replacing
+    confirm = install.split("function Confirm-LlamaRunsHere")[1].split("# The tesseract.exe to use")[0]
+    assert confirm.index("Install-LlamaFromWheelhouse") < confirm.index("Install-LlamaFromSource -Replace")
+    assert "Install-LlamaFromSource -Replace" in install and "--force-reinstall" in install

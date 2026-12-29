@@ -13,6 +13,7 @@ import contextlib
 import os
 from typing import Any
 
+from . import native_backend
 from .settings import Settings
 
 
@@ -57,12 +58,18 @@ def load_llm(settings: Settings) -> Any:
     from llama_cpp import Llama
 
     llm = settings.llm
-    with open(os.devnull, "w") as devnull, contextlib.redirect_stderr(devnull):
-        return Llama(
-            model_path=settings.paths.llm_model,
-            n_ctx=llm.context_window,
-            n_threads=llm.threads,
-            n_threads_batch=llm.batch_threads,
-            n_gpu_layers=llm.gpu_layers,
-            verbose=False,
-        )
+    try:
+        native_backend.prepare()   # a build with one CPU backend per instruction-set level: load the best one
+        with open(os.devnull, "w") as devnull, contextlib.redirect_stderr(devnull):
+            return Llama(
+                model_path=settings.paths.llm_model,
+                n_ctx=llm.context_window,
+                n_threads=llm.threads,
+                n_threads_batch=llm.batch_threads,
+                n_gpu_layers=llm.gpu_layers,
+                verbose=False,
+            )
+    except OSError as error:   # on Windows, a processor fault in a native call arrives as an OSError
+        if native_backend.is_illegal_instruction(error):
+            raise native_backend.incompatible_error() from error
+        raise

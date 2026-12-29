@@ -46,6 +46,7 @@ src/istinbat/
 | `prompts.py`, `safety.py` | Prompts in Arabic and English; prompt-injection defenses |
 | `generation.py` | Answer generation with streaming and cancellation |
 | `models.py` | Opens ChromaDB and loads the models; heavy imports deferred |
+| `native_backend.py` | Loads llama.cpp's CPU backend that suits the processor (see below) |
 | `catalog.py`, `downloads.py` | Fixed model catalog; resumable downloader |
 | `settings.py`, `paths.py`, `progress.py` | Typed settings, per-user paths, progress types |
 
@@ -90,6 +91,18 @@ never loses finished work.
   indexing run. Results return to the GTK main thread through `dispatch`.
 * **Deferred heavy imports.** PyTorch, llama.cpp and ChromaDB load on
   first use. The window opens instantly and tests run without them.
+* **One llama.cpp for every x86-64 processor.** llama.cpp compiles its
+  matrix kernels for one set of CPU instructions. A build for AVX-512 stops
+  with "illegal instruction" (Windows error `0xC000001D`) on a processor
+  without it, such as an Intel Core i7-6820HQ, and the maintainers' prebuilt
+  Windows wheel is built for whatever their build machine has: one release
+  was AVX2, the next AVX-512. The Windows installer therefore compiles
+  llama.cpp as a family of backends (`ggml-cpu-x64.dll`, `-haswell`,
+  `-skylakex` ...) and `core/native_backend.py` makes llama.cpp load the
+  best one for the processor before the model is loaded. AVX2 and
+  AVX-512 processors keep their fast kernels. `ISTINBAT_CPU_VARIANT=<name>`
+  forces one backend. If the library still hits an unsupported instruction,
+  the error says so instead of showing a raw Windows code.
 * **Hybrid retrieval.** Meaning search finds paraphrases; keyword search
   finds exact names and terms; fusion plus reranking picks the best few.
 * **Prompt language follows answer language.** The most reliable way to
@@ -125,6 +138,16 @@ Windows. `XDG_CONFIG_HOME` and `XDG_DATA_HOME` override both.
 | `.deb`, `.rpm` | `packaging/build.sh`. Ships the sources to `/opt/istinbat/src`; the install script creates `/opt/istinbat/venv` and installs the libraries |
 | Arch | `packaging/arch/PKGBUILD`, built by `build-arch.sh`: two packages from one source |
 | Windows | `packaging/build-windows.ps1` compiles an Inno Setup installer carrying the GTK runtime, the Python installer, a wheelhouse and the VC++ runtime, then runs `scripts/install-windows.ps1` |
+
+The Windows wheelhouse compiles llama.cpp from source (`-DGGML_NATIVE=OFF
+-DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON`), which needs the Visual
+Studio Build Tools (C++ workload), and `scripts/llama_cpu_check.py` fails the
+build when the result needs AVX-512. `build-windows.ps1 -PrebuiltLlama` takes
+the maintainers' wheel instead (faster, but it is only checked, and warned
+about). `install-windows.ps1` runs the same check on the wheel that ends up
+installed. Over an older installation, whose wheel needs AVX-512 and which pip
+would keep, it puts the installer's own wheel in place; for a wheel that it
+downloads it compiles one for the machine when the processor lacks AVX-512.
 
 Each Linux format has an `istinbat` (CPU) and an `istinbat-cuda` variant.
 The CPU variant installs CPU-only PyTorch first; the CUDA variant compiles

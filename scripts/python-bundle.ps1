@@ -6,7 +6,8 @@
 #   * The python.org installer of the Python that the GTK runtime's wheels are for, so that winget and the internet
 #     are not needed to get Python.
 #   * A "wheelhouse": every Python library Istinbat needs, built or downloaded once at build time, so that PyPI, the
-#     llama-cpp-python wheel index and a C++ compiler are not needed when the application is installed.
+#     llama-cpp-python wheel index and a C++ compiler are not needed when the application is installed. llama.cpp (the
+#     translation model's engine) is COMPILED here, for every x86-64 processor (see "llama.cpp in the wheelhouse").
 #
 # Dot-source this file to use its functions:
 #
@@ -15,8 +16,10 @@
 #     Get-PythonInstaller -Target <folder> -Version <x.y.z> [-Sha256 <hash>] [-InstallerPath <exe>]
 #     Find-PythonInstaller <folder> <x.y>
 #     Install-PythonFromInstaller <exe> [<log file>]
-#     Build-Wheelhouse -Target <folder> -Python <exe> -ProjectRoot <dir> [-ExpectMinor <x.y>] [-PipArguments ...]
+#     Build-Wheelhouse -Target <folder> -Python <exe> -ProjectRoot <dir> [-ExpectMinor <x.y>] [-Llama portable|prebuilt]
+#                      [-PipArguments ...]
 #     Test-Wheelhouse <folder> [<x.y>]
+#     Test-LlamaWheelPortable <python.exe> <wheel>
 #
 # The Get- and Build- functions never throw: they say why on the console when they return $false.
 #
@@ -31,12 +34,38 @@
 #   signature (it must be signed by the Python Software Foundation) and, when -Sha256 is given, against that hash. The
 #   hash that was seen is printed.
 #
+# llama.cpp in the wheelhouse
+#   The prebuilt llama-cpp-python wheels for Windows are compiled on the maintainers' build machine, for ITS processor
+#   (GGML_NATIVE is left on). One release is built for AVX2 and the next, on a machine with AVX-512, for AVX-512; it then
+#   imports fine and stops with "illegal instruction" (Windows error 0xC000001D) when a model is loaded on any processor
+#   without AVX-512 (an Intel Core i7-6820HQ, most AMD before Zen 4). So the wheelhouse holds a llama-cpp-python that is
+#   compiled here from its source, with
+#
+#       GGML_NATIVE=OFF                no tuning for this machine's processor
+#       GGML_BACKEND_DL=ON             the CPU code is a family of libraries, loaded when the program asks for them
+#       GGML_CPU_ALL_VARIANTS=ON       one library per instruction-set level: x64, sse42, sandybridge, haswell (AVX2),
+#                                      skylakex / icelake ... (AVX-512), alderlake
+#
+#   and the program (src\istinbat\core\native_backend.py) asks llama.cpp to load the best one the processor supports.
+#   The result is verified (llama_cpu_check.py) before it is accepted. This needs the Visual Studio Build Tools (the
+#   C++ workload) on the machine that builds the installer, and takes a while; -Llama prebuilt takes the maintainers'
+#   wheel instead, and says so when it is not portable.
+#
 # Python after 3.14
 #   Releases after 3.14 are planned to come through the Python install manager instead of a classic installer
 #   (PEP 773). Moving to one will need this file revisited; until then the build says it could not get the installer
 #   and the application falls back to winget.
 
 $script:CpuLlamaIndex = 'https://abetlen.github.io/llama-cpp-python/whl/cpu'
+
+# How llama.cpp is compiled for the wheelhouse (see "llama.cpp in the wheelhouse"). The two INSTALL arguments put the
+# libraries of the CPU family (which llama-cpp-python's own install rules do not know) beside llama.dll, in the wheel's
+# llama_cpp\lib folder, where the program looks for them.
+$script:PortableLlamaCmakeArguments = ('-DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON ' +
+                                       '-DCMAKE_INSTALL_BINDIR=llama_cpp/lib -DCMAKE_INSTALL_LIBDIR=llama_cpp/lib')
+
+# The script that says whether a llama-cpp-python wheel runs without AVX-512 (it reads the wheel, nothing is run).
+$script:LlamaCpuCheck = Join-Path $PSScriptRoot 'llama_cpu_check.py'
 
 # The Python code that prints a Python's version as "3.14". It has no double quote on purpose: Windows PowerShell 5.1
 # (which the installer runs the install script with) drops the double quotes of an argument it hands to a program, so
@@ -323,16 +352,83 @@ function Write-ProjectRequirements([string]$Python, [string]$ProjectRoot, [strin
     return $requirements
 }
 
+# Whether the llama.cpp in a llama-cpp-python wheel runs on a processor without AVX-512; what scripts\llama_cpu_check.py
+# says about it is printed. $false when it does not, or when it could not say.
+function Test-LlamaWheelPortable([string]$Python, [string]$Wheel) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $lines = @(& $Python -I $script:LlamaCpuCheck $Wheel 2>&1 | ForEach-Object { "$_" }) }
+    finally { $ErrorActionPreference = $saved }
+    $code = $LASTEXITCODE
+    foreach ($line in $lines) { Write-Host "    $line" }
+    return ($code -eq 0)
+}
+
+# Why llama.cpp cannot be compiled on this machine ('' when it can): pip compiles it with the C++ compiler of Visual
+# Studio (it fetches CMake and Ninja itself).
+function Get-LlamaBuildToolsProblem {
+    $onWindows = ($PSVersionTable.PSEdition -ne 'Core') -or $IsWindows
+    if (-not $onWindows) { return '' }   # not Windows: only a test runs here, with its own idea of a compiler
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $found = Invoke-QuietNative $vswhere @('-latest', '-products', '*', '-requires',
+                                               'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+                                               '-property', 'installationPath')
+        if ($found) { return '' }
+    }
+    return ('Compiling llama.cpp for every processor needs the Visual Studio Build Tools (C++ workload). Install them ' +
+            'with: winget install Microsoft.VisualStudio.2022.BuildTools --override ' +
+            '"--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" ' +
+            '(or build with -PrebuiltLlama: it takes the maintainers'' wheel, which may need AVX-512).')
+}
+
 # Fills $Staging with the wheels that $Requirements asks for, then lets pip itself say whether they are enough. A
-# package that only comes as source is built into a wheel here; llama-cpp-python has to be a prebuilt
-# wheel (from the index it is installed from), because compiling it takes many minutes and a C++ compiler. Throws, with
-# what pip said, when a step fails.
+# package that only comes as source is built into a wheel here. llama-cpp-python is compiled from its source
+# for every x86-64 processor ($Llama 'portable', see "llama.cpp in the wheelhouse" at the top) and checked, or, with
+# 'prebuilt', taken as a wheel from $LlamaIndex (checked too, and the build only warns when it is not portable). Throws,
+# with what pip said, when a step fails.
 function Invoke-WheelhouseBuild([string]$Python, [string]$Staging, [string]$Requirements, [string]$LlamaIndex,
-                                [string[]]$PipArguments) {
-    $wheelArguments = @('wheel', '--wheel-dir', $Staging, '--only-binary=llama-cpp-python', '--prefer-binary',
-                        '--extra-index-url', $LlamaIndex, '-r', $Requirements)
-    $wheel = Invoke-Pip $Python ($wheelArguments + $PipArguments)
+                                [string[]]$PipArguments, [string]$Llama = 'portable') {
+    if ($Llama -eq 'portable') {
+        $problem = Get-LlamaBuildToolsProblem
+        if ($problem) { throw $problem }
+        # --no-cache-dir: pip's cache of built wheels does not know which CMake arguments made a wheel, and would hand
+        # back one that was compiled for this machine's processor by an earlier `pip install --no-binary`.
+        $wheelArguments = @('wheel', '--wheel-dir', $Staging, '--no-cache-dir', '--no-binary=llama-cpp-python',
+                            '--prefer-binary', '-r', $Requirements)
+        $savedCmake = $env:CMAKE_ARGS
+        $savedParallel = $env:CMAKE_BUILD_PARALLEL_LEVEL
+        $env:CMAKE_ARGS = $script:PortableLlamaCmakeArguments
+        if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $env:CMAKE_BUILD_PARALLEL_LEVEL = [string][Environment]::ProcessorCount }
+        Write-Host "==> Compiling llama.cpp for every x86-64 processor (CMAKE_ARGS: $env:CMAKE_ARGS) - this takes a while..." `
+            -ForegroundColor Cyan
+        try { $wheel = Invoke-Pip $Python ($wheelArguments + $PipArguments) }
+        finally {
+            $env:CMAKE_ARGS = $savedCmake
+            $env:CMAKE_BUILD_PARALLEL_LEVEL = $savedParallel
+        }
+    } else {
+        $wheelArguments = @('wheel', '--wheel-dir', $Staging, '--only-binary=llama-cpp-python', '--prefer-binary',
+                            '--extra-index-url', $LlamaIndex, '-r', $Requirements)
+        $wheel = Invoke-Pip $Python ($wheelArguments + $PipArguments)
+    }
     if ($wheel.ExitCode -ne 0) { throw "pip wheel failed (exit code $($wheel.ExitCode)): $($wheel.Tail)" }
+
+    # The llama.cpp that goes inside the installer must run on a processor without AVX-512.
+    $llamaWheel = @(Get-ChildItem -LiteralPath $Staging -Filter 'llama_cpp_python-*.whl' -ErrorAction SilentlyContinue) |
+                  Select-Object -First 1
+    if ($llamaWheel) {
+        Write-Host "==> Checking that $($llamaWheel.Name) runs on a processor without AVX-512..." -ForegroundColor Cyan
+        if (-not (Test-LlamaWheelPortable $Python $llamaWheel.FullName)) {
+            if ($Llama -eq 'portable') {
+                throw ("the llama.cpp that was just compiled is not portable (see above): an installer with it would " +
+                       'stop with "illegal instruction" (0xC000001D) on processors without AVX-512.')
+            }
+            Write-Warning ('The prebuilt llama-cpp-python wheel is NOT portable (see above): the installer built with ' +
+                           'it stops with "illegal instruction" (0xC000001D) on processors without AVX-512. Build ' +
+                           'without -PrebuiltLlama to compile llama.cpp for every processor.')
+        }
+    }
 
     # Pip has the last word on whether these wheels are enough: everything the project asks for (and what building
     # it needs), for this Python, from this folder alone, with nothing to build and nothing to download.
@@ -358,6 +454,10 @@ function Invoke-WheelhouseBuild([string]$Python, [string]$Staging, [string]$Requ
     The python.exe that pip runs with: the wheels are for this Python.
 .PARAMETER ExpectMinor
     The Python version the wheels have to be for (the one the GTK runtime's wheels are for); -Python must be that.
+.PARAMETER Llama
+    'portable' (the default) compiles llama.cpp from its source so that it runs on every x86-64 processor and uses what
+    the processor has (AVX2, AVX-512 ...), and stops when the result is not portable; it needs the Visual Studio Build
+    Tools. 'prebuilt' takes the maintainers' wheel from -LlamaIndex, which may need AVX-512 (the build warns when so).
 .PARAMETER PipArguments
     More arguments for pip (a test gives a local index).
 .OUTPUTS
@@ -370,6 +470,7 @@ function Build-Wheelhouse {
         [Parameter(Mandatory)][string]$ProjectRoot,
         [string]$ExpectMinor = '',
         [string]$LlamaIndex = $script:CpuLlamaIndex,
+        [ValidateSet('portable', 'prebuilt')][string]$Llama = 'portable',
         [string[]]$PipArguments = @()
     )
 
@@ -386,7 +487,7 @@ function Build-Wheelhouse {
         Write-Host ("==> Building the wheelhouse for Python $minor " +
                     '(the Python libraries that go inside the installer)...') -ForegroundColor Cyan
         Invoke-WheelhouseBuild -Python $Python -Staging $staging -Requirements $requirements `
-            -LlamaIndex $LlamaIndex -PipArguments $PipArguments
+            -LlamaIndex $LlamaIndex -PipArguments $PipArguments -Llama $Llama
         Set-Content -LiteralPath (Join-Path $staging $script:WheelhouseMarker) -Value $minor -Encoding ASCII
 
         if (Test-Path $Target) { Remove-Item $Target -Recurse -Force }

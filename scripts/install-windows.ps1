@@ -307,7 +307,7 @@ function Test-BuildTools {
     return [bool]$found
 }
 
-function Install-LlamaFromSource {
+function Install-LlamaFromSource([switch]$Replace) {
     if (-not (Test-BuildTools)) {
         Fail ("Compiling llama.cpp needs the Visual Studio Build Tools (C++ workload) and CMake. Install them with:`n" +
               "    winget install Microsoft.VisualStudio.2022.BuildTools --override " +
@@ -322,7 +322,76 @@ function Install-LlamaFromSource {
         $env:CMAKE_ARGS = '-DGGML_CUDA=on'
     }
     Info 'Compiling llama-cpp-python (this takes several minutes)...'
-    Pip @('install', 'llama-cpp-python', '--no-cache-dir', '--no-binary', 'llama-cpp-python')
+    $arguments = @('install', 'llama-cpp-python', '--no-cache-dir', '--no-binary', 'llama-cpp-python')
+    # A wheel that is installed already is the same version, so pip would leave it: replace it, but not its dependencies.
+    if ($Replace) { $arguments += @('--force-reinstall', '--no-deps') }
+    Pip $arguments
+}
+
+# A prebuilt llama-cpp-python is compiled for the machine that built it, and llama.cpp then uses that machine's
+# instruction sets. One release is built for AVX2 and the next, on a build machine that has AVX-512, for AVX-512; that
+# one stops with Windows error 0xC000001D (illegal instruction) when a model is loaded on a processor without AVX-512
+# (an Intel Core i7-6820HQ, most AMD processors before Zen 4). The wheel inside the Istinbat installer is built as a
+# family of backends that adapt to the processor (scripts\python-bundle.ps1); a wheel from an index is read here with
+# scripts\llama_cpu_check.py, which looks at the DLLs without running them.
+function Test-ProcessorHasAvx512 {
+    # 41 = PF_AVX512F_INSTRUCTIONS_AVAILABLE; a Windows too old to know it answers no, which is the safe answer.
+    $answer = Run-Quietly $venvPython @('-I', '-c',
+        'import ctypes;print(int(bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(41))))')
+    return ("$answer".Trim() -eq '1')
+}
+
+# Replaces the installed llama-cpp-python with the wheel of the wheelhouse when that one runs without AVX-512.
+# Returns whether the installed one does afterwards.
+function Install-LlamaFromWheelhouse([string]$Check, [string]$Folder) {
+    if (-not $offline -or $LlamaIndexUrl) { return $false }
+    $wheel = Get-ChildItem -LiteralPath $wheelhouse -Filter 'llama_cpp_python-*.whl' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $wheel) { return $false }
+    & $venvPython -I $Check $wheel.FullName | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    Info 'Replacing the installed llama-cpp-python with the one that comes with this installer (it runs without AVX-512)...'
+    $replaced = Try-Pip @('install', '--no-index', '--find-links', $wheelhouse, '--only-binary', 'llama-cpp-python',
+                          '--force-reinstall', '--no-deps', 'llama-cpp-python', '--quiet')
+    if (-not $replaced) { return $false }
+    & $venvPython -I $Check $Folder | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    Ok 'llama.cpp replaced; it runs on processors without AVX-512 (checked).'
+    return $true
+}
+
+function Confirm-LlamaRunsHere {
+    $check = Join-Path $PSScriptRoot 'llama_cpu_check.py'
+    if (-not (Test-Path $check)) { return }
+    $where = Run-Quietly $venvPython @('-I', '-c', 'import importlib.util,sys;print(importlib.util.find_spec(sys.argv[1]).origin)',
+                                       'llama_cpp')
+    $origin = "$where".Trim()
+    if (-not $origin) { return }
+    $folder = Join-Path (Split-Path -Parent $origin) 'lib'
+    try {
+        $report = (& $venvPython -I $check $folder 2>&1 | Out-String).Trim()
+        $code = $LASTEXITCODE
+    } catch {
+        Warn "Could not check whether llama.cpp needs AVX-512: $($_.Exception.Message)"
+        return
+    }
+    if ($code -eq 0) { Ok 'llama.cpp runs on processors without AVX-512 (checked).'; return }
+    if ($code -ne 1) { Warn "Could not check whether llama.cpp needs AVX-512: $report"; return }
+    Warn 'The llama-cpp-python wheel that was installed is compiled for AVX-512.'
+    if (Test-ProcessorHasAvx512) {
+        Info 'This processor has AVX-512, so it runs here (it would not on a processor without it).'
+        return
+    }
+    # An older installation (the .venv of the program that this one replaces) has the wheel that needs AVX-512, and pip
+    # leaves an installed llama-cpp-python alone, even when the wheelhouse has another: put the installer's own in place.
+    if (Install-LlamaFromWheelhouse $check $folder) { return }
+    if ($LlamaIndexUrl -and -not $Cuda) {
+        Warn ("This processor has no AVX-512, so translation would stop with Windows error 0xC000001D. Run this script " +
+              "again with -BuildLlamaFromSource (add -Cuda for an NVIDIA GPU) to compile llama.cpp for this machine.")
+        return
+    }
+    Warn 'This processor has no AVX-512: compiling llama.cpp for this machine instead (error 0xC000001D otherwise).'
+    Install-LlamaFromSource -Replace
 }
 
 if ($SkipHeavy) {
@@ -342,6 +411,7 @@ if ($SkipHeavy) {
               (Try-Pip @('install', '--no-index', '--find-links', $wheelhouse, '--only-binary', 'llama-cpp-python',
                          'llama-cpp-python', '--quiet'))) {
         Ok 'llama-cpp-python installed from the wheelhouse (no internet needed).'
+        Confirm-LlamaRunsHere
     } else {
         $index = if ($LlamaIndexUrl) { $LlamaIndexUrl } else { $CpuLlamaIndex }
         Info "Installing llama-cpp-python (prebuilt wheel from $index)..."
@@ -351,6 +421,8 @@ if ($SkipHeavy) {
             Warn ("No prebuilt llama-cpp-python wheel for Python $chosen was found at $index; " +
                   "building it from source instead.")
             Install-LlamaFromSource
+        } else {
+            Confirm-LlamaRunsHere
         }
     }
 }

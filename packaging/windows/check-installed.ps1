@@ -16,6 +16,8 @@
       * GTK and libadwaita load from that folder without being told where it is;
       * PyTorch, chromadb, sentence-transformers, onnxruntime and llama-cpp-python import, with and without a
         console;
+      * the llama.cpp of the installation runs on a processor without AVX-512 (it does not need AVX-512 itself, and
+        picks the CPU backend that suits this processor);
       * the application stays up for a few seconds, the way the Start menu entry starts it.
 .PARAMETER App
     The installation folder. The default is where the installer puts it for the current user.
@@ -174,6 +176,38 @@ foreach ($interpreter in 'python.exe', 'pythonw.exe') {
     Write-Host "    ${interpreter}: $(Get-LibraryAnswer $interpreter $libraryProbe)"
 }
 Ok 'PyTorch, chromadb, sentence-transformers, onnxruntime and llama-cpp-python load (with and without a console)'
+
+# 4c. llama.cpp. A processor without AVX-512 (an Intel Core i7-6820HQ) stopped with Windows error 0xC000001D (illegal
+# instruction) when a model was loaded, because the library inside the installer was compiled for AVX-512. The
+# installer's own build is a family of CPU backends (ggml-cpu-haswell.dll ...) of which llama.cpp loads the best one
+# for the processor. The first step reads the libraries (without running them): none may need AVX-512 unless it is an
+# AVX-512 level of the family. The second asks the installed program to load its backends, and says which one it got.
+$llamaFolder = Join-Path $App '.venv\Lib\site-packages\llama_cpp\lib'
+$llamaCheck = Join-Path $App 'scripts\llama_cpu_check.py'
+if (-not (Test-Path -LiteralPath $llamaCheck)) { throw "The installer did not put llama_cpu_check.py in $App\scripts." }
+& $python -I $llamaCheck $llamaFolder
+if ($LASTEXITCODE -ne 0) {
+    throw ("The llama.cpp of the installation needs AVX-512 (or could not be read): on a processor without it, loading " +
+           "the translation model stops with Windows error 0xC000001D. See above.")
+}
+Ok 'the llama.cpp of the installation does not need AVX-512'
+
+$llamaProbe = Join-Path ([IO.Path]::GetTempPath()) 'istinbat-check-llama.py'
+Set-Content -LiteralPath $llamaProbe -Encoding UTF8 -Value @'
+import llama_cpp
+from istinbat.core import native_backend
+
+folder = native_backend.library_folder()
+names = [native_backend.variant_name(path) for path in native_backend.cpu_variants(folder)]
+print("CPU backends in the installation:", ", ".join(names) if names else "(a single build)")
+loaded = native_backend.prepare()
+print("variants:", loaded)
+print("this processor:", native_backend.describe_processor())
+print("llama.cpp uses:", llama_cpp.llama_print_system_info().decode().strip())
+'@
+& $python $llamaProbe
+if ($LASTEXITCODE -ne 0) { throw "llama.cpp could not load a CPU backend (exit code $LASTEXITCODE); see above." }
+Ok 'llama.cpp loads the CPU backend that suits this processor'
 
 # 5. The application starts and keeps running.
 $pythonw = Join-Path $App '.venv\Scripts\pythonw.exe'

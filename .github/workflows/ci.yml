@@ -76,9 +76,15 @@ jobs:
   # Builds the Windows installer and checks what went into it: the GTK runtime, the Python installer and the Python
   # libraries (the wheelhouse: PyTorch, llama-cpp-python, ChromaDB ...). The installer is kept as a build artifact.
   # It waits for the cheaper windows-core job, so a broken Windows code base does not cost a build.
+  # llama.cpp is compiled here, as a family of CPU backends that suit every x86-64 processor (scripts/python-bundle.ps1,
+  # "llama.cpp in the wheelhouse"): a prebuilt llama-cpp-python wheel is built for the processor of its maintainers'
+  # build machine, and one release needed AVX-512 and stopped with "illegal instruction" (0xC000001D) on a processor
+  # without it. The build checks the result (scripts/llama_cpu_check.py) and fails when it needs AVX-512. That compile
+  # is what makes these jobs slower than they were.
   installer:
     if: github.event_name != 'workflow_dispatch'
     runs-on: windows-latest
+    timeout-minutes: 120
     needs: windows-core
     steps:
       - uses: actions/checkout@v7
@@ -139,7 +145,7 @@ jobs:
   windows-installer-run:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       GITHUB_TOKEN: ${{ github.token }}
     steps:

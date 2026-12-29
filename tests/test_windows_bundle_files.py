@@ -27,8 +27,9 @@ def test_the_install_script_prefers_what_the_installer_carries_and_falls_back_to
     # fails, they are downloaded as before.
     assert "$offline = Test-Wheelhouse $wheelhouse $chosen" in install
     assert "if (-not $offline) { Pip @('install', '--upgrade', 'pip', '--quiet') }" in install
-    # The wheelhouse is used twice: for llama-cpp-python, and for the project with its other libraries.
-    assert install.count("'--no-index', '--find-links', $wheelhouse") == 2
+    # The wheelhouse is used three times: for llama-cpp-python, to put its llama-cpp-python over an older installation's
+    # that needs AVX-512 (Install-LlamaFromWheelhouse), and for the project with its other libraries.
+    assert install.count("'--no-index', '--find-links', $wheelhouse") == 3
     assert "installed from the wheelhouse (no internet needed)" in install
     assert "downloading them instead" in install and "Pip @('install', '--quiet', '-e', $ProjectRoot)" in install
     # A llama-cpp-python that the user asked for with -Cuda, -BuildLlamaFromSource or -LlamaIndexUrl is never replaced

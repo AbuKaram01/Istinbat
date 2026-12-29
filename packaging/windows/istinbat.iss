@@ -49,6 +49,7 @@ Source: "..\..\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs ignoreversi
 Source: "..\..\scripts\install-windows.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\..\scripts\gtk-portable.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\..\scripts\python-bundle.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "..\..\scripts\llama_cpu_check.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\..\scripts\uninstall-windows.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\..\pyproject.toml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion

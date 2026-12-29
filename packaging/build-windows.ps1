@@ -34,6 +34,12 @@
 .PARAMETER RequirePython
     Stop the build, saying why, when Python's installer or its libraries could not be prepared, instead of building
     an installer without them (CI uses it: an installer that quietly lacks them would only fail much later).
+.PARAMETER PrebuiltLlama
+    Take the maintainers' prebuilt llama-cpp-python wheel instead of compiling llama.cpp. Their wheels are compiled for
+    the processor of their build machine, and some need AVX-512: the installer then stops with "illegal instruction"
+    (0xC000001D) when the translation model is loaded on a processor without it (an Intel Core i7-6820HQ, most AMD
+    before Zen 4). The build says so when the wheel is one of those. Without this switch llama.cpp is compiled here for
+    every x86-64 processor, which needs the Visual Studio Build Tools (C++ workload) and takes several minutes.
 .PARAMETER PythonExe
     The python.exe that builds the wheelhouse. It has to be the Python version that the GTK runtime's wheels are for
     (3.14 with the default runtime); by default one is looked for on PATH and with the py launcher.
@@ -62,6 +68,7 @@ param(
     [string]$GtkZip = '',
     [switch]$NoPython,
     [switch]$RequirePython,
+    [switch]$PrebuiltLlama,
     [string]$PythonExe = '',
     [string]$PythonInstaller = '',
     [string]$PythonInstallerSha256 = '',
@@ -139,8 +146,9 @@ function Add-PythonBundle {
         Skip-PythonPart ('Building the installer WITHOUT the Python installer; Python is installed with winget ' +
                          "when it is missing. $script:BundleProblem")
     }
+    $llama = if ($PrebuiltLlama) { 'prebuilt' } else { 'portable' }
     $wheelhouseReady = Build-Wheelhouse -Target (Join-Path $PSScriptRoot 'wheelhouse') -Python $buildPython `
-        -ProjectRoot $ProjectRoot -ExpectMinor $minor
+        -ProjectRoot $ProjectRoot -ExpectMinor $minor -Llama $llama
     if ($wheelhouseReady) {
         Write-Host 'The Python libraries will be inside the installer.'
     } else {
