@@ -21,7 +21,10 @@ source=("$pkgbase-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 # Runtime dependencies shared by both variants. Python packages that are not in the
-# repositories are installed into a virtual environment by the install hook.
+# repositories are installed into a virtual environment by the install script, which the
+# .deb and .rpm packages share (packaging/istinbat-setup-venv). It is redone automatically
+# when Arch upgrades Python to a new minor version (see istinbat.hook), since a venv can't
+# survive that.
 _common_depends=(
     'python' 'python-pip' 'python-gobject' 'gtk4' 'libadwaita' 'librsvg'
     'adwaita-icon-theme' 'gcc' 'make' 'cmake'
@@ -32,6 +35,8 @@ check() {
     python -m compileall -q src
 }
 
+# Everything both packages share. $1 = variant (cpu|cuda), recorded in /opt/istinbat/variant
+# so the shared setup script knows whether to build llama-cpp-python with CUDA.
 _install_payload() {
     local source_dir="$srcdir/$pkgbase-$pkgver"
     local app_id='io.github.AbuKaram01.Istinbat'
@@ -40,7 +45,7 @@ _install_payload() {
     cp -r "$source_dir/src" "$source_dir/pyproject.toml" "$source_dir/LICENSE" "$source_dir/README.md" \
         "$pkgdir/opt/istinbat/src/"
     find "$pkgdir/opt/istinbat/src" -name '__pycache__' -type d -prune -exec rm -rf {} +
-    install -Dm755 "$startdir/setup-venv.sh" "$pkgdir/opt/istinbat/setup-venv.sh"
+    printf '%s\n' "$1" > "$pkgdir/opt/istinbat/variant"
 
     install -Dm755 /dev/stdin "$pkgdir/usr/bin/istinbat" <<'LAUNCHER'
 #!/bin/sh
@@ -50,7 +55,14 @@ LAUNCHER
     install -Dm644 "$source_dir/data/$app_id.desktop" "$pkgdir/usr/share/applications/$app_id.desktop"
     install -Dm644 "$source_dir/data/icons/hicolor/scalable/apps/$app_id.svg" \
         "$pkgdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
+
+    install -Dm755 "$source_dir/packaging/istinbat-setup-venv" "$pkgdir/usr/lib/istinbat/setup-venv"
+    install -Dm644 "$source_dir/packaging/arch/istinbat.hook" "$pkgdir/usr/share/libalpm/hooks/istinbat-python.hook"
     install -Dm644 "$source_dir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+    # whatever umask the archive was unpacked under: dirs 755, files 644 (scripts above are 755)
+    find "$pkgdir/opt" -type d -exec chmod 755 {} +
+    find "$pkgdir/opt" -type f -exec chmod 644 {} +
 }
 
 package_istinbat() {
@@ -58,13 +70,14 @@ package_istinbat() {
     depends=("${_common_depends[@]}" 'python-pytorch')
     conflicts=('istinbat-cuda')
     install=istinbat.install
-    _install_payload
+    _install_payload cpu
 }
 
 package_istinbat-cuda() {
     pkgdesc+=' (CUDA-accelerated)'
     depends=("${_common_depends[@]}" 'python-pytorch-cuda' 'cuda')
+    provides=("istinbat=$pkgver")
     conflicts=('istinbat')
-    install=istinbat-cuda.install
-    _install_payload
+    install=istinbat.install
+    _install_payload cuda
 }

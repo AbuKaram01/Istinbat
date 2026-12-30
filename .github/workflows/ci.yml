@@ -3,7 +3,7 @@
 
 # Continuous integration.
 #
-#   Every push and pull request:  linux, windows-core, windows-gtk, installer
+#   Every push and pull request:  linux, windows-core, windows-gtk, installer, linux-packages
 #   Manual only (Actions > CI > Run workflow):  windows-installer-run, windows-full-install
 
 name: CI
@@ -22,8 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: System packages
-        run: >-
-          sudo apt-get update &&
+        run: |
+          # The runner image has a Microsoft package repository that is sometimes unreachable (403 Forbidden), and
+          # apt-get update fails on account of it. Nothing here needs it.
+          grep -l "packages.microsoft.com" /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
           sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb adwaita-icon-theme
       - name: Python environment
         run: |
@@ -137,6 +140,60 @@ jobs:
         with:
           name: istinbat-windows-setup
           path: packaging/dist/*.exe
+
+  # Builds the .deb and .rpm packages and installs each on a clean machine of the distribution it is for (a container),
+  # the way a user would. packaging/check-installed.sh installs it (the package manager of the distribution resolves the
+  # dependencies from the distribution's own repositories, and the install script makes the private Python environment,
+  # which means downloading PyTorch and compiling llama-cpp-python: this takes several minutes), checks the files and
+  # the libraries in that environment, reads a PDF and a Word file with them, starts the program, opens its main window
+  # with the Welcome Guide and the library page, installs the package again over itself (what an upgrade does) and
+  # removes it. A package name that exists on one distribution and not on another, or a library that cannot be built
+  # there, fails here and not on a user's computer.
+  # A distribution marked experimental is one the project does not claim to support yet: its job may fail without
+  # failing the workflow. Add the mark to a new distribution, and take it off when it passes.
+  # A distribution with allow_missing is one where the libraries it names cannot be installed yet, because they have no
+  # build for that distribution's very new Python (PyTorch and what depends on it are the usual ones to be late). The
+  # program starts without them and says so when a job needs them, so the check then passes with a warning, and
+  # everything else is still required. Take the mark off when the libraries catch up. fedora:latest is that kind of
+  # distribution at present; fedora:44, the one before it, has to install everything.
+  linux-packages:
+    if: github.event_name != 'workflow_dispatch'
+    name: linux-package (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: ubuntu-24.04, image: 'ubuntu:24.04', format: deb, experimental: false, allow_missing: ''}
+          - {name: debian-13, image: 'debian:trixie', format: deb, experimental: false, allow_missing: ''}
+          - {name: fedora-44, image: 'fedora:44', format: rpm, experimental: false, allow_missing: ''}
+          - {name: fedora-latest, image: 'fedora:latest', format: rpm, experimental: true,
+             allow_missing: 'sentence-transformers chromadb'}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the packages
+        run: |
+          # The runner image has a Microsoft package repository that is sometimes unreachable (403 Forbidden), and
+          # apt-get update fails on account of it. Nothing here needs it.
+          grep -l "packages.microsoft.com" /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          bash packaging/build.sh
+      - name: Install, run, upgrade and remove the ${{ matrix.format }} package on ${{ matrix.image }}
+        run: |
+          package=$(ls packaging/dist/istinbat[_-][0-9]*.${{ matrix.format }})
+          docker run --rm -v "$PWD:/work" -w /work -e ISTINBAT_CHECK_ALLOW_MISSING="${{ matrix.allow_missing }}" \
+            ${{ matrix.image }} bash packaging/check-installed.sh ${{ matrix.format }} "$package"
+      # The packages are the same whichever distribution tested them, so one job keeps them.
+      - uses: actions/upload-artifact@v7
+        if: matrix.name == 'ubuntu-24.04'
+        with:
+          name: istinbat-linux-packages
+          path: |
+            packaging/dist/*.deb
+            packaging/dist/*.rpm
 
   # Manual only. Builds the installer and runs it the way a user would (silently), then checks that GTK came from
   # inside the installer (nothing is downloaded into %LOCALAPPDATA%\istinbat\gtk), that GTK loads and the application

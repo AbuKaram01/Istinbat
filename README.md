@@ -77,7 +77,7 @@ and conversations.
 ### Linux packages
 
 ```sh
-./packaging/build.sh      # .deb and .rpm; needs dpkg-deb and rpmbuild
+./packaging/build.sh      # every format the machine has the tools for: dpkg-deb, rpmbuild, makepkg
 sudo apt install ./packaging/dist/istinbat_0.1.0_amd64.deb
 sudo dnf install ./packaging/dist/istinbat-0.1.0-1.x86_64.rpm
 ```
@@ -94,6 +94,16 @@ For NVIDIA GPUs, use the `istinbat-cuda` variant of the same package.
 > installed from PyPI. This needs internet access and a C++ toolchain:
 > `llama-cpp-python` is compiled, which takes a few minutes. The CPU
 > variant installs the CPU-only build of PyTorch (about 200 MB).
+> If that setup fails (no internet, no compiler), the package is still
+> installed and says what to fix; run `sudo /usr/lib/istinbat/setup-venv`
+> to try again. On Arch, a pacman hook rebuilds the environment when
+> Python moves to a new minor version.
+
+Every push installs the `.deb` on Ubuntu 24.04 and Debian 13 and the
+`.rpm` on Fedora 44 and the newest Fedora, each in a clean container
+(see `packaging/check-installed.sh`). The check starts the program,
+reads a PDF and a Word file with the installed libraries, installs the
+package again over itself and removes it.
 
 ### Install from a checkout
 

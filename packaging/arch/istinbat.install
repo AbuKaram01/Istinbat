@@ -2,13 +2,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 post_install() {
-    /opt/istinbat/setup-venv.sh cpu
+    # A failure here must not abort the pacman transaction (the package files are already
+    # in place); say what to do instead.
+    if ! /usr/lib/istinbat/setup-venv; then
+        echo "==> WARNING: Istinbat's Python environment could not be set up."
+        echo "    Fix the cause (internet connection? C++ toolchain?) and run:"
+        echo "        sudo /usr/lib/istinbat/setup-venv"
+    fi
+    echo "==> First launch: the Welcome Guide offers the models to download (at least one"
+    echo "    language model is needed, besides the embedder and the reranker)."
 }
 
+# New app code was just installed: put it into the environment too.
 post_upgrade() {
     post_install
 }
 
-pre_remove() {
-    rm -rf /opt/istinbat/venv
+post_remove() {
+    rm -rf /opt/istinbat
 }

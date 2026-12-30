@@ -136,8 +136,8 @@ Windows. `XDG_CONFIG_HOME` and `XDG_DATA_HOME` override both.
 
 | Target | How |
 |--------|-----|
-| `.deb`, `.rpm` | `packaging/build.sh`. Ships the sources to `/opt/istinbat/src`; the install script creates `/opt/istinbat/venv` and installs the libraries |
-| Arch | `packaging/arch/PKGBUILD`, built by `build-arch.sh`: two packages from one source |
+| `.deb`, `.rpm` | `packaging/build.sh`. Ships the sources to `/opt/istinbat/src`; the shared `packaging/istinbat-setup-venv` (installed as `/usr/lib/istinbat/setup-venv`) creates `/opt/istinbat/venv` and installs the libraries |
+| Arch | `packaging/arch/PKGBUILD`, built by `build-arch.sh` (and by `build.sh` where `makepkg` exists): two packages from one source, the same setup script, and a pacman hook that rebuilds the environment after a Python upgrade |
 | Windows | `packaging/build-windows.ps1` compiles an Inno Setup installer carrying the GTK runtime, the Python installer, a wheelhouse and the VC++ runtime, then runs `scripts/install-windows.ps1` |
 
 The Windows wheelhouse compiles llama.cpp from source (`-DGGML_NATIVE=OFF
@@ -151,8 +151,14 @@ would keep, it puts the installer's own wheel in place; for a wheel that it
 downloads it compiles one for the machine when the processor lacks AVX-512.
 
 Each Linux format has an `istinbat` (CPU) and an `istinbat-cuda` variant.
-The CPU variant installs CPU-only PyTorch first; the CUDA variant compiles
-llama.cpp with CUDA.
+The package records the variant in `/opt/istinbat/variant`; the setup script
+reads it. The CPU variant installs CPU-only PyTorch first; the CUDA variant
+compiles llama.cpp with CUDA. The script is the same for all three formats:
+it keeps the install going when a library cannot be had (it then installs the
+libraries one at a time and names the one that failed), retries downloads,
+limits the compile to four cores, and clears what pip leaves in
+`/opt/istinbat/src`. A failure of the setup never fails the package install:
+the files are in place and the message says what to fix.
 
 ## Testing and CI
 
@@ -161,7 +167,12 @@ the prompt-injection defenses, storage, downloads, the GUI and the Windows
 packaging scripts.
 
 * **Every push and pull request:** `linux`, `windows-core`, `windows-gtk`,
-  `installer`.
+  `installer`, `linux-packages` (builds the `.deb` and `.rpm`, and with
+  `packaging/check-installed.sh` installs, starts, upgrades and removes them
+  in a clean container of Ubuntu 24.04, Debian 13, Fedora 44 and the newest
+  Fedora; that last one may fail without failing the workflow, and may go
+  without the libraries that depend on PyTorch until they have a build for
+  its Python).
 * **Manual:** `windows-installer-run`, `windows-full-install`.
 * **With your own model:** `scripts/injection_check.py` measures how the
   model resists attacks; see [SECURITY.md](SECURITY.md).

@@ -1,0 +1,12 @@
+# Arch is a rolling release: when Python moves to a new minor version, Istinbat's venv
+# (which is tied to the Python it was created with) stops working. This rebuilds it.
+# It does nothing for ordinary Python updates within the same minor version.
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = python
+
+[Action]
+Description = Rebuilding Istinbat's Python environment if the system Python changed...
+When = PostTransaction
+Exec = /usr/lib/istinbat/setup-venv --if-python-changed

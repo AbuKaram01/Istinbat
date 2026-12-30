@@ -17,7 +17,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-ARCH = ROOT / "packaging" / "arch"
+PACKAGING = ROOT / "packaging"
+ARCH = PACKAGING / "arch"
 
 APP_ID = "io.github.AbuKaram01.Istinbat"
 

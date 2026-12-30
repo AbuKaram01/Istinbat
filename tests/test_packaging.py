@@ -1,25 +1,27 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Checks on the installation files: versions agree, scripts parse, the venv setup does the right steps."""
+"""Checks on the Linux packaging files: the PKGBUILD, the hook, what build.sh puts in the .deb and the .rpm, the
+desktop entry, and that the shell scripts parse and read the version from the package."""
 
-import os
 import re
-import stat
 import subprocess
 
 import pytest
-from packaging_support import APP_ID, ARCH, ROOT, needs_bash
+from packaging_support import APP_ID, ARCH, PACKAGING, ROOT, needs_bash
 
 import istinbat
 
 SCRIPTS = [
-    ROOT / "packaging" / "build.sh",
-    ROOT / "packaging" / "build-arch.sh",
-    ROOT / "packaging" / "arch" / "setup-venv.sh",
+    PACKAGING / "build.sh",
+    PACKAGING / "build-arch.sh",
+    PACKAGING / "istinbat-setup-venv",
+    PACKAGING / "check-installed.sh",
     ROOT / "scripts" / "install-debian.sh",
     ROOT / "scripts" / "install-arch.sh",
 ]
+BUILD = PACKAGING / "build.sh"
+LIBADWAITA = ".".join(map(str, istinbat.MIN_LIBADWAITA))
 
 
 def pkgbuild_value(name):
@@ -38,12 +40,27 @@ def test_the_pkgbuild_builds_a_cpu_and_a_cuda_package_that_conflict():
     assert "'python-pytorch'" in text and "'python-pytorch-cuda' 'cuda'" in text
 
 
-def test_the_install_hooks_call_the_setup_script_with_their_variant():
-    assert "setup-venv.sh cpu" in (ARCH / "istinbat.install").read_text(encoding="utf-8")
-    assert "setup-venv.sh cuda" in (ARCH / "istinbat-cuda.install").read_text(encoding="utf-8")
-    for hook in (ARCH / "istinbat.install", ARCH / "istinbat-cuda.install"):
-        content = hook.read_text(encoding="utf-8")
-        assert "post_install()" in content and "post_upgrade()" in content and "pre_remove()" in content
+def test_the_pkgbuild_installs_what_the_shared_setup_script_needs():
+    """The variant file, the script itself and the hook that rebuilds the environment after a Python upgrade."""
+    text = (ARCH / "PKGBUILD").read_text(encoding="utf-8")
+    assert "> \"$pkgdir/opt/istinbat/variant\"" in text
+    assert "_install_payload cpu" in text and "_install_payload cuda" in text
+    assert '"$source_dir/packaging/istinbat-setup-venv" "$pkgdir/usr/lib/istinbat/setup-venv"' in text
+    assert "/usr/share/libalpm/hooks/istinbat-python.hook" in text
+    assert text.count("install=istinbat.install") == 2          # One install script, for both variants.
+
+
+def test_the_install_script_never_aborts_the_transaction_and_points_at_the_welcome_guide():
+    content = (ARCH / "istinbat.install").read_text(encoding="utf-8")
+    assert "post_install()" in content and "post_upgrade()" in content and "post_remove()" in content
+    assert "if ! /usr/lib/istinbat/setup-venv" in content
+    assert "Welcome Guide" in content
+    assert "rm -rf /opt/istinbat\n" in content
+
+
+def test_the_hook_rebuilds_the_environment_after_a_python_upgrade():
+    hook = (ARCH / "istinbat.hook").read_text(encoding="utf-8")
+    assert "Target = python" in hook and "Exec = /usr/lib/istinbat/setup-venv --if-python-changed" in hook
 
 
 @needs_bash
@@ -51,6 +68,60 @@ def test_the_install_hooks_call_the_setup_script_with_their_variant():
 def test_every_shell_script_parses(script):
     assert script.exists()
     subprocess.run(["bash", "-n", str(script)], check=True)
+
+
+@needs_bash
+def test_the_pkgbuild_parses_and_defines_both_package_functions():
+    result = subprocess.run(
+        ["bash", "-c", f'source "{ARCH / "PKGBUILD"}"; declare -F package_istinbat package_istinbat-cuda check'],
+        capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.split() == ["package_istinbat", "package_istinbat-cuda", "check"]
+
+
+# -- What build.sh puts into the .deb and the .rpm ----------------------------------
+
+def test_the_deb_and_rpm_run_the_shared_setup_script_and_keep_the_install_when_it_fails():
+    text = BUILD.read_text(encoding="utf-8")
+    assert "if ! /usr/lib/istinbat/setup-venv; then" in text
+    assert 'cp "$PROJECT_ROOT/packaging/istinbat-setup-venv" "$payload/usr/lib/istinbat/setup-venv"' in text
+    assert '"$variant" > "$payload/opt/istinbat/variant"' in text
+    assert text.count('echo "    sudo /usr/lib/istinbat/setup-venv"') == 1     # What the warning tells the user to run.
+    # The maintainer script of the deb ends with exit 0 whatever the setup did: the files are in place.
+    assert "set -e\\n%s\\nexit 0" in text
+
+
+def test_removing_a_deb_or_rpm_removes_the_whole_folder_the_install_made():
+    text = BUILD.read_text(encoding="utf-8")
+    assert text.count("rm -rf /opt/istinbat\n") == 2               # postrm and %postun
+    assert "rm -rf /opt/istinbat/venv" not in text
+    assert "/usr/lib/istinbat\n" in text                           # Owned by the rpm, so it goes with it.
+
+
+def test_the_deb_and_rpm_ask_for_the_libadwaita_that_the_interface_needs():
+    text = BUILD.read_text(encoding="utf-8")
+    assert f"gir1.2-adw-1 (>= {LIBADWAITA})" in text
+    assert f"libadwaita >= {LIBADWAITA}" in text
+
+
+def test_the_deb_and_rpm_payload_carries_the_license_files_pyproject_names():
+    """pip builds the app from /opt/istinbat/src; a license file that pyproject.toml names but the payload lacks
+    makes setuptools warn on every install (and it is due to become an error)."""
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    names = re.findall(r'"([^"]+)"', re.search(r"license-files\s*=\s*\[(.*?)\]", pyproject, re.DOTALL).group(1))
+    assert names
+    text = BUILD.read_text(encoding="utf-8")
+    copy = text[text.index('mkdir -p "$payload/opt/istinbat/src"'):text.index("find \"$payload/opt/istinbat/src\"")]
+    for name in names:
+        assert f'"$PROJECT_ROOT/{name}"' in copy, name
+
+
+def test_the_build_scripts_read_the_version_from_the_package_and_do_not_delete_each_others_packages():
+    """build.sh and build-arch.sh share packaging/dist; neither may wipe the whole folder."""
+    for script in ("build.sh", "build-arch.sh"):
+        text = (PACKAGING / script).read_text(encoding="utf-8")
+        assert "src/istinbat/__init__.py" in text, script
+        assert 'rm -rf "$OUT_DIR"' not in text and 'rm -rf "$WORK_DIR" "$OUT_DIR"' not in text, script
 
 
 def test_the_app_icon_is_a_single_svg():
@@ -68,63 +139,3 @@ def test_the_license_file_and_spdx_headers_are_present():
     assert "GNU AFFERO GENERAL PUBLIC LICENSE" in (ROOT / "LICENSE").read_text(encoding="utf-8")
     for module in (ROOT / "src" / "istinbat").rglob("*.py"):
         assert "SPDX-License-Identifier: AGPL-3.0-or-later" in module.read_text(encoding="utf-8"), module
-
-
-# -- The venv setup script, run against stub commands -------------------------------
-
-def run_setup(tmp_path, variant):
-    """Run setup-venv.sh with a fake python3 whose venv has a pip that only logs its calls."""
-    log = tmp_path / "pip.log"
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_python = bin_dir / "python3"
-    fake_python.write_text(
-        "#!/bin/sh\n"
-        '# Handles only: python3 -m venv --system-site-packages DIR\n'
-        'DIR="$4"\n'
-        'mkdir -p "$DIR/bin"\n'
-        "cat > \"$DIR/bin/pip\" <<'PIP'\n"
-        "#!/bin/sh\n"
-        f'echo "CMAKE_ARGS=[$CMAKE_ARGS] pip $*" >> "{log}"\n'
-        "PIP\n"
-        'chmod +x "$DIR/bin/pip"\n'
-    )
-    fake_python.chmod(fake_python.stat().st_mode | stat.S_IEXEC)
-
-    app_dir = tmp_path / "opt"
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "ISTINBAT_APP_DIR": str(app_dir)}
-    env.pop("CMAKE_ARGS", None)
-    subprocess.run(["sh", str(ARCH / "setup-venv.sh"), variant], check=True, env=env, capture_output=True)
-    return log.read_text(encoding="utf-8").splitlines(), app_dir
-
-
-@needs_bash
-def test_the_cpu_variant_ensures_cpu_pytorch_then_installs_the_app_without_cuda(tmp_path):
-    calls, app_dir = run_setup(tmp_path, "cpu")
-    assert len(calls) == 3
-    assert "install --upgrade pip" in calls[0]
-    assert "install --quiet torch --index-url https://download.pytorch.org/whl/cpu" in calls[1]
-    assert calls[2] == f"CMAKE_ARGS=[] pip install --quiet {app_dir}/src"
-
-
-@needs_bash
-def test_the_cuda_variant_builds_llama_cpp_with_cuda_and_does_not_touch_pytorch(tmp_path):
-    calls, app_dir = run_setup(tmp_path, "cuda")
-    assert len(calls) == 2 and not any("torch" in call for call in calls)
-    assert calls[1] == f"CMAKE_ARGS=[-DGGML_CUDA=on] pip install --quiet {app_dir}/src"
-
-
-@needs_bash
-def test_an_existing_environment_is_reused_not_recreated(tmp_path):
-    run_setup(tmp_path, "cpu")
-    bin_dir = tmp_path / "bin"
-    (bin_dir / "python3").write_text("#!/bin/sh\necho unexpected >&2\nexit 1\n")   # Would fail if called.
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "ISTINBAT_APP_DIR": str(tmp_path / "opt")}
-    subprocess.run(["sh", str(ARCH / "setup-venv.sh"), "cpu"], check=True, env=env, capture_output=True)
-
-
-def test_the_two_build_scripts_do_not_delete_each_others_packages():
-    """build.sh and build-arch.sh share packaging/dist; neither may wipe the whole folder."""
-    for script in ("build.sh", "build-arch.sh"):
-        text = (ROOT / "packaging" / script).read_text(encoding="utf-8")
-        assert 'rm -rf "$OUT_DIR"' not in text and 'rm -rf "$WORK_DIR" "$OUT_DIR"' not in text, script
