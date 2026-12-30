@@ -105,6 +105,8 @@ def build_app(
         store=ConversationStore(settings.paths.conversations_db),
         engine_factory=factory,
         downloader=downloader,
+        indexer=engine.offline_index,
+        rebuilder=engine.offline_rebuild,
     )
     flags = Gio.ApplicationFlags.DEFAULT_FLAGS if unique else Gio.ApplicationFlags.NON_UNIQUE
     return Application(services, flags), services, engine

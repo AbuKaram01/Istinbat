@@ -62,6 +62,13 @@ class ModelOption:
     family: str | None = None         # "E2B" or "E4B" for language models.
     quant: str | None = None          # "Q4_K_XL", ... for language models.
     revision: str = "main"
+    recommended: bool = False         # The build to pick when unsure (shown as "Recommended").
+
+    @property
+    def required(self) -> bool:
+        """Whether this model is needed in any case: the embedding and reranking models are, while of the language
+        models only one is (the application then needs at least one of them, whichever it is)."""
+        return self.kind is not ModelKind.LLM
 
     @property
     def approx_bytes(self) -> int:
@@ -114,6 +121,8 @@ RERANKER = ModelOption(
 
 LLM_FAMILIES = ("E2B", "E4B")
 LLM_QUANTS = ("Q4_K_XL", "Q6_K_XL", "Q8_K_XL")
+# The quantization shown as the recommended one: the smallest file, with quality that is enough for answers.
+RECOMMENDED_QUANT = "Q4_K_XL"
 
 # Approximate download sizes in bytes, from the repositories' file listings.
 _LLM_SIZES = {
@@ -138,6 +147,7 @@ def _llm_option(family: str, quant: str) -> ModelOption:
         entry=filename,
         family=family,
         quant=quant,
+        recommended=quant == RECOMMENDED_QUANT,
     )
 
 

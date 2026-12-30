@@ -10,8 +10,8 @@ from pathlib import Path
 
 from ..core.catalog import ModelOption
 from ..core.engine import Engine
-from ..core.indexer import indexed_book_names, remove_book
-from ..core.progress import ProgressCallback
+from ..core.indexer import IndexReport, index_library, indexed_book_names, rebuild_library, remove_book
+from ..core.progress import CancelCheck, ProgressCallback
 from ..core.settings import Language, Settings, load_settings, save_settings
 from ..i18n import Translator
 from ..storage import ConversationStore
@@ -19,6 +19,8 @@ from .downloads import Downloader, DownloadManager
 from .worker import Dispatch, Task, Worker
 
 EngineFactory = Callable[[Settings, ProgressCallback | None], Engine]
+# Indexing without a loaded engine: (settings, progress=..., cancel=...) -> report.
+LibraryJob = Callable[..., IndexReport]
 
 
 class AppServices:
@@ -37,6 +39,8 @@ class AppServices:
         store: ConversationStore | None = None,
         engine_factory: EngineFactory = Engine.load,
         downloader: Downloader | None = None,
+        indexer: LibraryJob = index_library,
+        rebuilder: LibraryJob = rebuild_library,
     ) -> None:
         self.settings = settings
         self.worker = worker
@@ -47,6 +51,8 @@ class AppServices:
         self.loading = False
         self._settings_path = settings_path
         self._engine_factory = engine_factory
+        self._indexer = indexer
+        self._rebuilder = rebuilder
         extra = {} if downloader is None else {"downloader": downloader}
         self.downloads = DownloadManager(
             settings, lambda callback: worker.post(callback), on_installed=self._use_downloaded_model, **extra,
@@ -104,6 +110,24 @@ class AppServices:
         if self.engine is not None:
             return self.engine.remove_book(path)
         return remove_book(self.settings, path)
+
+    def index_library(self, progress: ProgressCallback | None = None, cancel: CancelCheck | None = None) -> IndexReport:
+        """Index new and modified books, and drop the removed ones.
+
+        With the engine loaded its embedder is used and the search index follows at once. Without it nothing is
+        loaded up front: the vector store opens on its own and the embedding model is loaded only if some book
+        has text to index (so a library with nothing new costs no memory at all), then released. The engine builds
+        its search index from the store when it loads.
+        """
+        if self.engine is not None:
+            return self.engine.index_library(progress, cancel)
+        return self._indexer(self.settings, progress=progress, cancel=cancel)
+
+    def rebuild_index(self, progress: ProgressCallback | None = None, cancel: CancelCheck | None = None) -> IndexReport:
+        """Wipe the index and index every book again, loading models in the same way as :meth:`index_library`."""
+        if self.engine is not None:
+            return self.engine.rebuild_index(progress, cancel)
+        return self._rebuilder(self.settings, progress=progress, cancel=cancel)
 
     def set_language(self, language: Language) -> None:
         self.settings.app.language = language

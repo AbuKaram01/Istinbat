@@ -17,11 +17,12 @@ from typing import Any
 
 import numpy as np
 
-from .books import BookFile, book_name, load_book_files
+from .books import BookFile, BookScan, book_name, scan_book_files
 from .chunking import Chunk, build_chunks
 from .manifest import Classification, Manifest, classify, content_digest
 from .models import load_embedder, open_collection
 from .progress import CancelCheck, Progress, ProgressCallback, ProgressKey
+from .readers import Unreadable
 from .settings import Settings
 
 _LOAD_EMBEDDER_FRACTION = 0.04
@@ -34,6 +35,7 @@ class BookStatus(str, Enum):
     NEW = "new"
     MODIFIED = "modified"
     INDEXED = "indexed"
+    UNREADABLE = "unreadable"      # The file gave no text: see BookInfo.problem.
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class BookInfo:
     path: str
     status: BookStatus
     characters: int
+    problem: Unreadable | None = None
 
 
 @dataclass
@@ -50,6 +53,7 @@ class IndexReport:
     modified_books: int = 0
     unchanged_books: int = 0
     removed_books: int = 0
+    unreadable_books: int = 0      # Files that gave no text (a scanned PDF, a protected file) and were left out.
     chunks_added: int = 0
     cancelled: bool = False
 
@@ -121,7 +125,8 @@ def scan_library(settings: Settings) -> list[BookInfo]:
     """Report the status of every book on disk without changing anything."""
     _require_books_dir(settings)
     manifest = Manifest.load(settings.paths.manifest_file)
-    classification = classify(load_book_files(settings.paths.books_dir), manifest, settings.indexing)
+    scan = _scan_books(settings)
+    classification = classify(scan.books, manifest, settings.indexing)
 
     groups = (
         (BookStatus.NEW, classification.new),
@@ -133,7 +138,12 @@ def scan_library(settings: Settings) -> list[BookInfo]:
         for status, members in groups
         for book in members
     ]
-    return sorted(books, key=lambda info: info.name)
+    books += [BookInfo(item.name, item.path, BookStatus.UNREADABLE, 0, item.reason) for item in scan.unreadable]
+    return sorted(books, key=lambda info: (info.name, info.path))
+
+
+def _scan_books(settings: Settings) -> BookScan:
+    return scan_book_files(settings.paths.books_dir, settings.paths.text_cache_dir())
 
 
 def indexed_book_names(settings: Settings) -> list[str]:
@@ -196,6 +206,7 @@ class _LibraryIndexer:
         self._cancel = cancel
         self._manifest = Manifest.load(settings.paths.manifest_file)
         self._report = IndexReport()
+        self._replaced_names: set[str] = set()
 
     def run(self) -> IndexReport:
         _require_books_dir(self._settings)
@@ -203,10 +214,12 @@ class _LibraryIndexer:
             self._collection = open_collection(self._settings)
 
         self._emit(0.0, ProgressKey.INDEX_SCANNING)
-        files = load_book_files(self._settings.paths.books_dir)
-        self._remove_deleted_books(files)
+        scan = _scan_books(self._settings)
+        self._report.unreadable_books = len(scan.unreadable)
+        self._remove_deleted_books(scan)
 
-        classification = classify(files, self._manifest, self._settings.indexing)
+        classification = classify(scan.books, self._manifest, self._settings.indexing)
+        self._share_names(classification)
         self._count(classification)
         if not classification.pending:
             self._emit(1.0, ProgressKey.INDEX_UP_TO_DATE)
@@ -220,42 +233,70 @@ class _LibraryIndexer:
             self._emit(_LOAD_EMBEDDER_FRACTION, ProgressKey.INDEX_LOADING_EMBEDDER)
             self._embedder = load_embedder(self._settings)
 
-        replaced = {book.path for book in classification.modified}
-        self._index_books(plan, total_chunks, replaced)
+        self._replaced_names = {book.name for book in classification.modified}
+        self._index_books(plan, total_chunks)
 
         if not self._report.cancelled:
             self._emit(1.0, ProgressKey.INDEX_DONE)
         return self._report
 
-    def _remove_deleted_books(self, files: list[BookFile]) -> None:
-        on_disk = {book.path for book in files}
-        removed = self._manifest.known_paths() - on_disk
+    def _remove_deleted_books(self, scan: BookScan) -> None:
+        # A file that is there but gave no text is not a removed book: what the index holds of it stays.
+        removed = self._manifest.known_paths() - scan.paths
+        names = {book_name(path) for path in removed}
         for path in removed:
-            delete_book_chunks(self._collection, book_name(path))
             self._manifest.forget(path)
+        for name in names:
+            delete_book_chunks(self._collection, name)
+        # Passages are stored under the book's name, so a book of the same name that stays loses its passages too:
+        # forgotten, it is indexed again as a new book.
+        for known in self._manifest.known_paths():
+            if book_name(known) in names:
+                self._manifest.forget(known)
         self._report.removed_books = len(removed)
         if removed:
             self._manifest.save()
+
+    def _share_names(self, classification: Classification) -> None:
+        """Index again the unchanged books that share a name with a changed one.
+
+        Passages are stored under the book's name, so ``Book.pdf`` and ``Book.txt`` (or two books of the same name in
+        different folders) share them, and replacing one removes the other's. The other is forgotten, which would
+        also make a cancelled run show it as new, and indexed again together with the changed one.
+        """
+        names = {book.name for book in classification.modified}
+        if not names:
+            return
+        sharing = [book for book in classification.unchanged if book.name in names]
+        if not sharing:
+            return
+        for book in sharing:
+            self._manifest.forget(book.path)
+            classification.unchanged.remove(book)
+            classification.modified.append(book)
+        self._manifest.save()
 
     def _count(self, classification: Classification) -> None:
         self._report.new_books = len(classification.new)
         self._report.modified_books = len(classification.modified)
         self._report.unchanged_books = len(classification.unchanged)
 
-    def _index_books(self, plan: list[tuple[BookFile, list[Chunk]]], total_chunks: int, replaced: set[str]) -> None:
+    def _index_books(self, plan: list[tuple[BookFile, list[Chunk]]], total_chunks: int) -> None:
         done = 0
         for book, chunks in plan:
             if self._is_cancelled():
                 self._report.cancelled = True
                 return
-            if not self._index_book(book, chunks, book.path in replaced, done, total_chunks):
+            if not self._index_book(book, chunks, done, total_chunks):
                 self._report.cancelled = True
                 return
             done += len(chunks)
 
-    def _index_book(self, book: BookFile, chunks: list[Chunk], replace: bool, done: int, total: int) -> bool:
+    def _index_book(self, book: BookFile, chunks: list[Chunk], done: int, total: int) -> bool:
         """Index one book; returns False if cancelled before it completed."""
-        if replace:
+        if book.name in self._replaced_names:
+            # Once per name, before the first book of that name is written (the others write to the same name).
+            self._replaced_names.discard(book.name)
             delete_book_chunks(self._collection, book.name)
 
         if chunks:

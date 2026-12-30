@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .. import APP_ID, MIN_GTK, MIN_LIBADWAITA, __version__, winsupport
 
@@ -25,6 +26,9 @@ from ..services import AppServices
 from .dispatch import run_on_main_thread
 from .window import MainWindow
 
+if TYPE_CHECKING:
+    from .welcome import WelcomeDialog
+
 _WEBSITE = "https://github.com/AbuKaram01/istinbat"
 _PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -38,6 +42,7 @@ class Application(Adw.Application):
         super().__init__(application_id=APP_ID, flags=flags)
         self._services = services
         self._window: MainWindow | None = None
+        self._welcome: WelcomeDialog | None = None
         for name, callback, shortcuts in (
             ("quit", lambda *_: self.quit(), ["<primary>q"]),
             ("about", self._on_about, []),
@@ -83,7 +88,14 @@ class Application(Adw.Application):
         from .welcome import WelcomeDialog
 
         if self._window is not None:
-            WelcomeDialog(self._window).present(self._window)
+            dialog = WelcomeDialog(self._window)
+            dialog.connect("closed", self._on_welcome_closed)
+            self._welcome = dialog
+            dialog.present(self._window)
+
+    def _on_welcome_closed(self, dialog: WelcomeDialog) -> None:
+        if self._welcome is dialog:
+            self._welcome = None
 
     def _on_welcome_guide(self, *_args: object) -> None:
         self._show_welcome()
@@ -127,12 +139,22 @@ class Application(Adw.Application):
         window = self._window
         if window is None:
             return
+        guide = self._welcome
         if self.services.worker.is_busy:
-            window.show_toast(self.services.translate("language.busy"))
+            message = self.services.translate("language.busy")
+            # With the guide open the main window is behind it, so the message goes where the user is looking.
+            if guide is not None:
+                guide.add_toast(Adw.Toast.new(message))
+            else:
+                window.show_toast(message)
             return
         current = self.services.settings.app.language
         self.services.set_language(Language.AR if current is Language.EN else Language.EN)
+        if guide is not None:
+            guide.close_for_language_switch()
         self._rebuild_window(window)
+        if guide is not None:
+            self._show_welcome()
 
     def _rebuild_window(self, old: MainWindow) -> None:
         """Right-to-left layout only applies to new widgets, so a language change builds a new window."""
@@ -142,6 +164,7 @@ class Application(Adw.Application):
         self._window = new
         new.present()
         new.open_conversation(conversation_id)
+        old.release_services()
         old.destroy()
 
     # -- Actions ------------------------------------------------------------------

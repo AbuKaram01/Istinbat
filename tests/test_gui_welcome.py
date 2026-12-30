@@ -139,7 +139,7 @@ def test_the_guide_walks_through_three_pages_with_back_and_next(make_app):
     assert dialog._index == 1
 
 
-def test_the_library_row_of_the_welcome_page_says_that_karamtc_converts_pdfs(make_app):
+def test_the_library_row_of_the_welcome_page_names_the_book_formats_and_karamtc_for_scans(make_app):
     app, services, _ = make_app()
     dialog = guide_of(start(app, services, load=False))
 
@@ -153,7 +153,7 @@ def test_the_library_row_of_the_welcome_page_says_that_karamtc_converts_pdfs(mak
         while child is not None:
             stack.append(child)
             child = child.get_next_sibling()
-    assert any("plain-text (.txt)" in text and "KaramTC" in text for text in subtitles)
+    assert any("PDF" in text and "Word" in text and "KaramTC" in text for text in subtitles)
 
 
 def test_the_models_page_lists_the_same_rows_as_preferences_without_a_menu_around_them(make_app):
@@ -267,6 +267,122 @@ def test_how_a_download_ended_is_shown_inside_the_guide_where_the_user_is_lookin
     pump(0.5)
 
     assert [toast.get_title() for toast in toasts] == ["Embedding model downloaded and selected."]
+
+
+# -- the language switch on the first page ---------------------------------------------------------
+
+def test_the_first_page_offers_a_language_switch_and_the_other_pages_do_not(make_app):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+
+    assert dialog._language.get_visible() and dialog._language.get_label() == "العربية"
+    assert dialog._language.get_action_name() == "app.toggle-language"
+    dialog._next.emit("clicked")
+    pump(0.2)
+    assert not dialog._language.get_visible()
+    dialog._back.emit("clicked")
+    pump(0.2)
+    assert dialog._language.get_visible()
+
+
+def test_switching_the_language_in_the_guide_reopens_it_translated_on_the_new_window(make_app):
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    dialog = guide_of(window)
+    assert dialog.get_title() == "Welcome"
+
+    dialog._language.emit("clicked")
+    pump(0.6)
+    rebuilt = app.get_active_window()
+    reopened = guide_of(rebuilt)
+
+    assert rebuilt is not window and reopened is not dialog
+    assert services.settings.app.language is Language.AR
+    assert Gtk.Widget.get_default_direction() == Gtk.TextDirection.RTL
+    assert reopened.get_title() == "مرحباً" and reopened._next.get_label() == "التالي"
+    assert reopened._language.get_label() == "English" and reopened._index == 0
+
+    reopened._language.emit("clicked")
+    pump(0.6)
+    back = guide_of(app.get_active_window())
+    assert back.get_title() == "Welcome" and services.settings.app.language is Language.EN
+    assert Gtk.Widget.get_default_direction() == Gtk.TextDirection.LTR
+
+
+def test_switching_the_language_does_not_count_as_having_read_the_guide(make_app, tmp_path):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+    dialog._language.emit("clicked")
+    pump(0.6)
+
+    assert not services.settings.app.welcome_done
+    assert not load_settings(tmp_path / "run0" / "settings.json").app.welcome_done
+    guide_of(app.get_active_window()).close()
+    pump(0.3)
+    assert services.settings.app.welcome_done
+
+
+def test_the_guide_that_was_replaced_leaves_no_subscription_behind(make_app):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+    before = len(services.downloads._listeners)
+    dialog._language.emit("clicked")
+    pump(0.6)
+
+    assert len(services.downloads._listeners) == before
+
+
+def test_a_download_started_before_switching_the_language_is_still_shown_afterwards(make_app, downloader):
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    dialog = guide_of(window)
+    dialog._next.emit("clicked")
+    pump(0.2)
+    download(window, dialog, EMBEDDER.key)
+    dialog._back.emit("clicked")
+    pump(0.2)
+    dialog._language.emit("clicked")
+    pump(0.6)
+
+    reopened = guide_of(app.get_active_window())
+    assert services.downloads.active
+    assert reopened._downloads._rows[EMBEDDER.key].state is RowState.DOWNLOADING
+    downloader.release.set()
+    services.downloads.join(5)
+    pump(0.5)
+    assert reopened._downloads._rows[EMBEDDER.key].state is RowState.IN_USE
+
+
+def test_the_language_cannot_change_from_the_guide_while_an_answer_is_running(make_app):
+    app, services, _ = make_app(answer_delay=0.15)
+    window = start(app, services)
+    window._chat._entry.set_text("سؤال")
+    window._chat._on_send_clicked()
+    pump(0.1)
+    assert window.is_busy
+    app.activate_action("welcome-guide", None)
+    pump(0.3)
+    dialog = guide_of(window)
+    toasts = []
+    dialog.add_toast = toasts.append
+
+    dialog._language.emit("clicked")
+    pump(0.2)
+
+    assert services.settings.app.language is Language.EN and app.get_active_window() is window
+    assert guide_of(window) is dialog
+    wait = "Wait for the current task to finish before changing the language."
+    assert [toast.get_title() for toast in toasts] == [wait]
+    pump(8, until=lambda: not window.is_busy)
+
+
+def test_the_main_windows_own_language_button_still_works_with_the_guide_closed(make_app):
+    app, services, _ = make_app(welcome=False)
+    window = start(app, services, load=False)
+    app.activate_action("toggle-language", None)
+    pump(0.5)
+
+    assert app.get_active_window() is not window and app.get_active_window().get_visible_dialog() is None
 
 
 # -- Arabic ----------------------------------------------------------------------------------------

@@ -79,6 +79,24 @@ class FakeEngine:
         self.loads = 0                  # How many times the engine factory ran (the models were loaded).
         self.removed: list[str] = []    # Paths of the books taken out of the index.
         self.remove_delay = 0.0
+        # Indexing while no engine is loaded goes through these instead (see AppServices.index_library).
+        self.offline_runs: list[str] = []
+        self.offline_failure: Exception | None = None
+        self.offline_report = IndexReport(new_books=1)
+
+    def offline_index(self, _settings, *, progress=None, cancel=None) -> IndexReport:
+        return self._offline("index", progress)
+
+    def offline_rebuild(self, _settings, *, progress=None, cancel=None) -> IndexReport:
+        return self._offline("rebuild", progress)
+
+    def _offline(self, kind: str, progress) -> IndexReport:
+        self.offline_runs.append(kind)
+        if self.offline_failure is not None:
+            raise self.offline_failure
+        if progress:
+            progress(Progress(1.0, ProgressKey.INDEX_DONE))
+        return self.offline_report
 
     def books(self) -> list[str]:
         return sorted(SAMPLE_BOOKS)

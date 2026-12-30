@@ -12,14 +12,18 @@
         Gemma E4B  ▾     Q4_K_XL · Q6_K_XL · Q8_K_XL
 
 Each model row shows what it can do right now: download, show progress with a stop button,
-be selected, or say that it is the model in use. The downloads themselves are owned by
-``DownloadManager``; this module only reflects its state, so closing and reopening the
-dialog while a model downloads shows the same progress.
+be selected, or say that it is the model in use. An (i) button says what the model is and when to
+choose it, the embedding and reranking models are marked "Required" and the Q4_K_XL builds
+"Recommended". A notice stays on top until at least one language model is available.
+The downloads themselves are owned by ``DownloadManager``; this module only reflects its
+state, so closing and reopening the dialog while a model downloads shows the same progress.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -30,7 +34,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
-from ..core.catalog import EMBEDDER, LLM_FAMILIES, RERANKER, ModelKind, ModelOption, llms_of
+from ..core.catalog import EMBEDDER, LLM_FAMILIES, LLMS, RERANKER, ModelKind, ModelOption, llms_of
 from ..core.downloads import DownloadProgress
 from ..services import DownloadBusyError, DownloadEvent, DownloadEventKind
 from .formatting import size_label
@@ -40,6 +44,58 @@ if TYPE_CHECKING:
     from ..services import AppServices
 
 _PROGRESS_WIDTH = 110
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """What the (i) button of a model shows: its name, what it is, and when to choose it."""
+
+    title: str
+    what: str
+    when: str
+
+
+def model_info(option: ModelOption, translate: Callable[..., str]) -> ModelInfo:
+    """Return what to tell the user about a model: what it is, and when to choose it.
+
+    The texts live in the catalogs (``prefs.models.info.*``); the size comes from the model catalog so that it is
+    never out of date.
+    """
+    size = size_label(option.approx_bytes)
+    name = model_name(option, translate)
+    if option.kind is ModelKind.LLM:
+        family, quant = option.family.lower(), option.quant.lower()
+        build = translate(f"prefs.models.info.quant.{quant}.what", size=size)
+        return ModelInfo(
+            name,
+            translate(
+                "prefs.models.info.llm", family=translate(f"prefs.models.info.family.{family}.what"),
+                quant=option.quant, build=build,
+            ),
+            f"{translate(f'prefs.models.info.family.{family}.when')}\n"
+            f"{translate(f'prefs.models.info.quant.{quant}.when')}",
+        )
+    kind = option.kind.value
+    return ModelInfo(
+        name, translate(f"prefs.models.info.{kind}.what", size=size), translate(f"prefs.models.info.{kind}.when"),
+    )
+
+
+def info_button(info: ModelInfo, translate: Callable[..., str]) -> Gtk.MenuButton:
+    """Return the small (i) button that opens a popover saying what a model is and when to choose it."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12,
+                  margin_start=12, margin_end=12)
+    for text, css_classes in ((info.title, ["heading"]), (info.what, []),
+                              (translate("prefs.models.info.when"), ["heading"]), (info.when, [])):
+        box.append(Gtk.Label(label=text, wrap=True, xalign=0.0, max_width_chars=46, css_classes=css_classes))
+    button = Gtk.MenuButton(
+        icon_name="help-about-symbolic", popover=Gtk.Popover(child=box), valign=Gtk.Align.CENTER,
+        tooltip_text=translate("prefs.models.info.tooltip"), css_classes=["flat", "circular"],
+    )
+    button.update_property(
+        [Gtk.AccessibleProperty.LABEL], [translate("prefs.models.info.label", name=info.title)],
+    )
+    return button
 
 
 class RowState(str, Enum):
@@ -57,7 +113,19 @@ def model_name(option: ModelOption, translate: Callable[..., str]) -> str:
 
 
 class ModelRow(Adw.ActionRow):
-    """One downloadable model with a button that changes with its state."""
+    """One downloadable model with a button that changes with its state.
+
+    Args:
+        title: The model name shown in the row.
+        subtitle: The size and a short note; replaced by the downloaded amount while a download runs.
+        translate: The interface translator.
+        on_download: Called when "Download" is pressed.
+        on_stop: Called when the stop button of a running download is pressed.
+        on_use: Called when "Use" is pressed on a downloaded model.
+        recommended: Whether to label the row "Recommended".
+        required: Whether to label the row "Required".
+        info: What the (i) button of the row shows; no button without it.
+    """
 
     def __init__(
         self,
@@ -68,10 +136,26 @@ class ModelRow(Adw.ActionRow):
         on_download: Callable[[], None],
         on_stop: Callable[[], None],
         on_use: Callable[[], None],
+        recommended: bool = False,
+        required: bool = False,
+        info: ModelInfo | None = None,
     ) -> None:
         super().__init__(title=title, subtitle=subtitle)
         self._t = translate
         self._base_subtitle = subtitle
+        # The tags come first so that the (i) buttons of all rows line up next to the button of the row.
+        if recommended:
+            self.add_suffix(Gtk.Label(
+                label=translate("prefs.models.recommended"), valign=Gtk.Align.CENTER,
+                css_classes=["accent", "caption-heading"],
+            ))
+        if required:
+            self.add_suffix(Gtk.Label(
+                label=translate("prefs.models.required"), valign=Gtk.Align.CENTER,
+                css_classes=["warning", "caption-heading"],
+            ))
+        if info is not None:
+            self.add_suffix(info_button(info, translate))
 
         self._download = Gtk.Button(label=translate("prefs.models.download"), valign=Gtk.Align.CENTER)
         self._download.connect("clicked", lambda _b: on_download())
@@ -151,6 +235,13 @@ class ModelDownloadGroup(Adw.PreferencesGroup):
         self._options: dict[str, ModelOption] = {}
         self._nested: list[Adw.ExpanderRow] = []      # The language-model expanders, opened by ``expand(True)``.
 
+        # Stays on top, outside the menu, until a language model is there: the models cannot answer without one.
+        self._notice = Adw.ActionRow(
+            title=self._t("prefs.models.notice.title"), subtitle=self._t("prefs.models.notice.subtitle"),
+            icon_name="dialog-warning-symbolic", css_classes=["warning"],
+        )
+        self.add(self._notice)
+
         self.expander: Adw.ExpanderRow | None = None
         if flat:
             add = self.add
@@ -183,6 +274,9 @@ class ModelDownloadGroup(Adw.PreferencesGroup):
             on_download=lambda: self._ask_to_download(option),
             on_stop=self._services.downloads.cancel,
             on_use=lambda: self._use(option),
+            recommended=option.recommended,
+            required=option.required,
+            info=model_info(option, self._t),
         )
         self._rows[option.key] = row
         self._options[option.key] = option
@@ -192,6 +286,10 @@ class ModelDownloadGroup(Adw.PreferencesGroup):
         models = Adw.ExpanderRow(
             title=self._t("prefs.models.llm.title"), subtitle=self._t("prefs.models.llm.subtitle"),
         )
+        models.add_suffix(Gtk.Label(
+            label=self._t("prefs.models.llm.required"), valign=Gtk.Align.CENTER,
+            css_classes=["warning", "caption-heading"],
+        ))
         self._nested.append(models)
         for family in LLM_FAMILIES:
             options = llms_of(family)
@@ -214,6 +312,7 @@ class ModelDownloadGroup(Adw.PreferencesGroup):
         """Show every row in the state that matches the disk, the settings and the running download."""
         manager = self._services.downloads
         paths = self._services.settings.paths
+        self._notice.set_visible(not self._has_language_model())
         for key, row in self._rows.items():
             option = self._options[key]
             if manager.current is option:
@@ -225,6 +324,13 @@ class ModelDownloadGroup(Adw.PreferencesGroup):
             else:
                 row.set_state(RowState.DOWNLOAD)
                 row.set_download_enabled(not manager.active)
+
+    def _has_language_model(self) -> bool:
+        """Whether a language model can be used: one is chosen and there, or one of the catalog is downloaded."""
+        paths = self._services.settings.paths
+        if paths.llm_model and os.path.exists(paths.llm_model):
+            return True
+        return any(option.is_downloaded(paths.models_dir) for option in LLMS)
 
     def expand(self, everything: bool = False) -> None:
         """Open the menu; with ``everything`` also the language-model lists inside it."""

@@ -608,7 +608,7 @@ def github_summary(report: Report) -> str:
 
 # The modules that ``loaded`` imports when no ``--import`` is given: the libraries of the program.
 DEFAULT_IMPORTS = (
-    "numpy", "torch", "onnxruntime", "chromadb", "sentence_transformers", "llama_cpp",
+    "numpy", "torch", "onnxruntime", "chromadb", "sentence_transformers", "llama_cpp", "pymupdf",
 )
 
 

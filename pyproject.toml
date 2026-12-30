@@ -17,6 +17,10 @@ dependencies = [
     "sentence-transformers",
     "rank-bm25",
     "markdown-it-py",
+    # Reads the text of PDF files, Arabic in logical order included (the pure-Python readers glue Arabic words
+    # together). One wheel per platform for every Python from 3.10. Releases 2.x add a page-layout model and
+    # onnxruntime that Istinbat does not use.
+    "pymupdf>=1.26,<2",
     "llama-cpp-python",
     # PyGObject is best installed as a system package (python3-gi): it binds to the
     # system GTK/GObject-Introspection libraries, which pip alone cannot provide.

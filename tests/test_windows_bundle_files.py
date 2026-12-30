@@ -138,7 +138,7 @@ def test_the_installation_check_loads_the_heavy_libraries_with_and_without_a_con
     # The runtime support comes first, as it does when the program starts, then every library that needs native DLLs.
     probe = section.split("$libraryProbeSource")[1].split("'@")[0]
     assert probe.index("import istinbat.gui") < probe.index("import torch")
-    for library in ("chromadb", "llama_cpp", "numpy", "onnxruntime", "sentence_transformers", "torch"):
+    for library in ("chromadb", "llama_cpp", "numpy", "onnxruntime", "pymupdf", "sentence_transformers", "torch"):
         assert f"import {library}\n" in probe + "\n", library
     # The check runs the program with a console (python.exe) and, as the Start menu does, without one (pythonw.exe).
     assert "'python.exe', 'pythonw.exe'" in section

@@ -64,7 +64,10 @@ tested without a model (`tests/test_safety.py`,
   `https` and `mailto` links open. Links are not clickable while an
   answer is streaming.
 * **Bounded input.** Questions are cut at `retrieval.max_question_chars`
-  (4000).
+  (4000). The text of a Word file is read through a size cap, so a
+  compressed file that expands to an absurd size is refused, and a PDF or
+  Word file that cannot be parsed is reported as not readable and never
+  stops the library from loading.
 * **Local processing.** Search, ranking and generation run on the
   machine. The application's own network code is the model downloader
   only, so a successful injection has nowhere to send data.
@@ -110,8 +113,11 @@ model file.
 * The application leaves ChromaDB's `anonymized_telemetry` setting at its
   default. The release resolved today (1.5.9) ships its telemetry client
   as a no-op, so an older release could report usage.
-* Books, the index and conversations are stored unencrypted in the user
-  data folder with default file permissions.
+* PDF files are parsed by MuPDF, native code, so a book from a source you
+  do not trust is a risk like any PDF you open.
+* Books, the index, the text cache of PDF and Word books and conversations
+  are stored unencrypted in the user data folder with default file
+  permissions.
 * Linux packages run `pip install` as root at install time (the
   installer scripts, as your user), resolving unpinned dependencies from
   PyPI and compiling llama.cpp.

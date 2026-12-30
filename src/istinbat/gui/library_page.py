@@ -16,7 +16,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from ..core.indexer import BookInfo, BookStatus, IndexReport, scan_library
+from ..core.models import ModelNotFoundError
 from ..core.progress import Progress
+from ..core.readers import BOOK_EXTENSIONS, book_extension
 from ..services import Task
 from .widgets import apply_text_direction, confirm
 
@@ -24,12 +26,13 @@ if TYPE_CHECKING:
     from .window import MainWindow
 
 _MAX_CONTENT_WIDTH = 720
-# Istinbat reads plain text only; this companion app turns PDFs and scanned books into it.
+# Istinbat reads text, PDF and Word files with a text layer; this companion app turns scanned books into text.
 _CONVERTER_URL = "https://github.com/AbuKaram01/KaramTC"
 _STATUS_STYLE = {
     BookStatus.INDEXED: "success",
     BookStatus.NEW: "accent",
     BookStatus.MODIFIED: "warning",
+    BookStatus.UNREADABLE: "error",
 }
 
 
@@ -77,7 +80,7 @@ class LibraryPage(Adw.NavigationPage):
         self._add_button = Gtk.Button(label=self._t("library.add"))
         self._add_button.connect("clicked", self._on_add_clicked)
         self._index_button = Gtk.Button(label=self._t("library.index"), css_classes=["suggested-action"])
-        self._index_button.connect("clicked", lambda _b: self._run(lambda engine: engine.index_library))
+        self._index_button.connect("clicked", lambda _b: self._run(self._services.index_library))
         header = Adw.HeaderBar()
         header.pack_end(self._index_button)
         header.pack_end(self._add_button)
@@ -104,9 +107,15 @@ class LibraryPage(Adw.NavigationPage):
                 uri=_CONVERTER_URL, label=self._t("library.empty.converter"), halign=Gtk.Align.CENTER,
             ),
         )
+        self._scanning = Adw.StatusPage(
+            title=self._t("library.scanning"), child=Gtk.Spinner(spinning=True, width_request=32, height_request=32),
+        )
         self._stack = Gtk.Stack()
         self._stack.add_named(self._list, "books")
         self._stack.add_named(self._empty, "empty")
+        self._stack.add_named(self._scanning, "scanning")
+        # Until the first scan is done: reading PDF and Word files takes a while.
+        self._stack.set_visible_child_name("scanning")
         self._folder = Gtk.Label(xalign=0, css_classes=["dim-label", "caption"], wrap=True, selectable=True)
 
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
@@ -148,13 +157,19 @@ class LibraryPage(Adw.NavigationPage):
     def _build_row(self, book: BookInfo) -> Adw.ActionRow:
         row = Adw.ActionRow(title=GLib.markup_escape_text(book.name))
         apply_text_direction(row, book.name)
-        row.set_subtitle(self._t("library.characters", count=f"{book.characters:,}"))
+        row.set_subtitle(self._subtitle(book))
         badge = Gtk.Label(label=self._t(f"library.status.{book.status.value}"), valign=Gtk.Align.CENTER)
         badge.add_css_class("status-badge")
         badge.add_css_class(_STATUS_STYLE[book.status])
         row.add_suffix(badge)
         row.add_suffix(self._build_delete_button(book, row))
         return row
+
+    def _subtitle(self, book: BookInfo) -> str:
+        if book.problem is not None:
+            return self._t(f"library.problem.{book.problem.value}")
+        kind = book_extension(book.path).lstrip(".").upper()
+        return f"\u2066{kind}\u2069  ·  {self._t('library.characters', count=f'{book.characters:,}')}"
 
     def _build_delete_button(self, book: BookInfo, row: Adw.ActionRow) -> Gtk.Button:
         label = self._t("library.delete.tooltip", name=_isolated(book.name))
@@ -177,11 +192,16 @@ class LibraryPage(Adw.NavigationPage):
 
     # -- Adding books -------------------------------------------------------------
 
+    def _book_filter(self) -> Gtk.FileFilter:
+        """A filter that lets through the kinds of file Istinbat reads as books."""
+        book_files = Gtk.FileFilter(name=self._t("library.filter_books"))
+        for extension in BOOK_EXTENSIONS:
+            book_files.add_suffix(extension.lstrip("."))
+        return book_files
+
     def _on_add_clicked(self, _button: Gtk.Button) -> None:
-        text_files = Gtk.FileFilter(name=self._t("library.filter_text"))
-        text_files.add_suffix("txt")
         filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(text_files)
+        filters.append(self._book_filter())
         dialog = Gtk.FileDialog(title=self._t("library.add_dialog"), filters=filters)
         dialog.open_multiple(self._window, None, self._on_files_chosen)
 
@@ -254,15 +274,10 @@ class LibraryPage(Adw.NavigationPage):
 
     def rebuild(self) -> None:
         """Wipe the index and index every book again (called from Preferences)."""
-        self._run(lambda engine: engine.rebuild_index)
+        self._run(self._services.rebuild_index)
 
-    def _run(self, pick) -> None:
-        """Index with the engine's ``pick(engine)`` method, loading the models first when that has not happened."""
-        if self._window.is_busy:
-            return
-        self._window.ensure_engine(lambda: self._start(pick(self._services.engine)))
-
-    def _start(self, runner) -> None:
+    def _run(self, runner) -> None:
+        """Run an indexing job. The models are not loaded for it: the job loads only what it needs, and when."""
         if self._window.is_busy:
             return
         worker = self._services.worker
@@ -289,13 +304,18 @@ class LibraryPage(Adw.NavigationPage):
             message = self._t("progress.index.up_to_date")
         else:
             message = self._t("library.indexed", count=report.new_books + report.modified_books)
+        if report.unreadable_books and not report.cancelled:
+            message = f"{message}  {self._t('library.unreadable_note', count=report.unreadable_books)}"
         self._window.show_toast(message)
         self._window.on_library_changed()
         self.refresh()
 
     def _on_failed(self, error: Exception) -> None:
         self._end_indexing()
-        self._window.show_toast(self._t("library.failed", message=str(error)))
+        if isinstance(error, ModelNotFoundError):       # The embedding model is not there: nothing else to explain.
+            self._window.show_toast(self._t("library.failed.no_model"))
+        else:
+            self._window.show_toast(self._t("library.failed", message=str(error)))
 
     def _end_indexing(self) -> None:
         self._banner.set_visible(False)

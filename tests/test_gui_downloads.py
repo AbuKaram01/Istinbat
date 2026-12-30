@@ -28,7 +28,7 @@ from istinbat.core.catalog import EMBEDDER, LLMS, RERANKER, option_by_key
 from istinbat.core.downloads import NotEnoughSpaceError
 from istinbat.core.settings import Language
 from istinbat.gui.formatting import size_label
-from istinbat.gui.model_downloads import RowState
+from istinbat.gui.model_downloads import RowState, model_info, model_name
 from istinbat.gui.preferences import PreferencesDialog
 
 
@@ -318,3 +318,151 @@ def test_the_menu_is_translated_into_arabic(make_app):
     row = dialog._downloads._rows[RERANKER.key]
     assert row.get_title() == "نموذج إعادة الترتيب" and dialog._downloads.get_title() == "تنزيل النماذج"
     assert "الأصغر" in dialog._downloads._rows[LLMS[0].key].get_subtitle()
+
+
+# -- the information button, the labels and the notice ---------------------------------------------
+
+def descendants(widget):
+    child = widget.get_first_child()
+    while child is not None:
+        yield child
+        yield from descendants(child)
+        child = child.get_next_sibling()
+
+
+def tags_of(row):
+    """The texts of the small coloured labels in a row: "Recommended", "Required"."""
+    return [w.get_label() for w in descendants(row) if isinstance(w, Gtk.Label) and w.has_css_class("caption-heading")]
+
+
+def info_buttons_of(row):
+    return [w for w in descendants(row) if isinstance(w, Gtk.MenuButton) and w.get_icon_name() == "help-about-symbolic"]
+
+
+def popover_texts(button):
+    return [w.get_label() for w in descendants(button.get_popover()) if isinstance(w, Gtk.Label)]
+
+
+def test_every_model_row_has_an_info_button_that_says_what_the_model_is_and_when_to_choose_it(make_app):
+    app, services, _ = make_app()
+    dialog = open_preferences(start(app, services))
+    rows = dialog._downloads._rows
+
+    for key, row in rows.items():
+        (button,) = info_buttons_of(row)
+        texts = popover_texts(button)
+        option = option_by_key(key)
+        assert texts[0] == model_name(option, services.translate)
+        assert texts[2] == "When to choose it"
+        assert size_label(option.approx_bytes) in texts[1], key
+        assert button.get_tooltip_text() == "About this model"
+    llm = popover_texts(info_buttons_of(rows["llm.e2b.q4_k_xl"])[0])
+    assert llm[0] == "Gemma E2B Q4_K_XL"
+    assert "smaller of the two" in llm[1] and "This is the Q4_K_XL build" in llm[1] and "Recommended" in llm[1]
+    assert "Pick E2B" in llm[3] and "Pick Q4_K_XL if you are not sure" in llm[3]
+    assert "BAAI" not in llm[1] and "{" not in "".join(llm)
+
+
+def test_the_embedding_and_reranking_rows_are_marked_required_and_only_the_q4_builds_recommended(make_app):
+    app, services, _ = make_app()
+    dialog = open_preferences(start(app, services))
+    rows = dialog._downloads._rows
+
+    assert tags_of(rows["embedder"]) == ["Required"] and tags_of(rows["reranker"]) == ["Required"]
+    recommended = {key for key, row in rows.items() if "Recommended" in tags_of(row)}
+    assert recommended == {"llm.e2b.q4_k_xl", "llm.e4b.q4_k_xl"}
+    assert all(tags_of(rows[key]) == ["Recommended"] for key in recommended)
+    assert all(tags_of(row) == [] for key, row in rows.items() if key not in recommended | {"embedder", "reranker"})
+    assert [option.recommended for option in LLMS] == [True, False, False, True, False, False]
+    assert not EMBEDDER.recommended and EMBEDDER.required and RERANKER.required
+    assert not any(option.required for option in LLMS)
+
+
+def test_the_language_model_row_says_that_at_least_one_is_required(make_app):
+    app, services, _ = make_app()
+    group = open_preferences(start(app, services))._downloads
+    llm_menu = group._nested[0]
+    labels = [w.get_label() for w in descendants(llm_menu) if isinstance(w, Gtk.Label)]
+    assert "At least one required" in labels
+
+
+def test_a_notice_asks_for_a_language_model_until_one_is_there(make_app, tmp_path):
+    app, services, _ = make_app()
+    window = start(app, services)
+    dialog = open_preferences(window)
+    group = dialog._downloads
+    notice = group._notice
+
+    assert notice.get_visible()
+    assert notice.get_title() == "Download at least one language model"
+    assert "can’t answer questions without a language (chat) model" in notice.get_subtitle()
+    assert "Q4_K_XL" in notice.get_subtitle()
+
+    # An embedding model alone does not do.
+    folder = Path(services.settings.paths.models_dir) / EMBEDDER.directory
+    for file in EMBEDDER.files:
+        (folder / file.path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / file.path).write_bytes(b"x")
+    group.refresh()
+    assert notice.get_visible()
+
+    # A downloaded language model of the catalog does.
+    option = LLMS[0]
+    target = option.local_path(services.settings.paths.models_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"x")
+    group.refresh()
+    assert not notice.get_visible()
+
+
+def test_a_language_model_chosen_by_hand_counts_for_the_notice(make_app, tmp_path):
+    app, services, _ = make_app()
+    group = open_preferences(start(app, services))._downloads
+    assert group._notice.get_visible()
+
+    mine = tmp_path / "mine.gguf"
+    mine.write_bytes(b"x")
+    services.settings.paths.llm_model = str(mine)
+    group.refresh()
+    assert not group._notice.get_visible()
+
+    mine.unlink()                                  # Chosen, but gone from the disk: it does not count.
+    group.refresh()
+    assert group._notice.get_visible()
+
+
+def test_the_welcome_guide_shows_the_same_notice_on_its_models_page(make_app):
+    app, services, _ = make_app(welcome=True)
+    dialog = start(app, services, load=False).get_visible_dialog()
+    group = dialog._downloads
+    assert group._notice.get_visible() and group.expander is None
+    assert "at least one language (chat) model" in dialog._models_description.get_label()
+
+
+def test_the_model_texts_are_complete_in_both_languages(make_app):
+    app, services, _ = make_app()
+    for language in (Language.EN, Language.AR):
+        services.set_language(language)
+        for option in (EMBEDDER, RERANKER, *LLMS):
+            info = model_info(option, services.translate)
+            for text in (info.title, info.what, info.when):
+                assert text and "{" not in text and "prefs.models" not in text, (language, option.key, text)
+        for key in ("prefs.models.recommended", "prefs.models.required", "prefs.models.llm.required",
+                    "prefs.models.notice.title", "prefs.models.notice.subtitle", "prefs.models.info.tooltip",
+                    "prefs.models.info.when"):
+            assert services.translate(key) != key, (language, key)
+    services.set_language(Language.EN)
+
+
+def test_the_info_popover_and_the_notice_are_in_arabic_while_the_two_tags_stay_in_english(make_app):
+    app, services, _ = make_app()
+    services.set_language(Language.AR)
+    group = open_preferences(start(app, services))._downloads
+    rows = group._rows
+
+    texts = popover_texts(info_buttons_of(rows["embedder"])[0])
+    assert texts[2] == "متى تختاره" and "تضمين" in texts[0]
+    assert "مطلوب" in texts[3]
+    assert group._notice.get_title() == "نزّل نموذج لغة واحداً على الأقل"
+    assert tags_of(rows["embedder"]) == ["Required"] and tags_of(rows["llm.e4b.q4_k_xl"]) == ["Recommended"]
+    assert "نسخة Q4_K_XL" in popover_texts(info_buttons_of(rows["llm.e4b.q4_k_xl"])[0])[1]

@@ -431,7 +431,7 @@ if ($SkipHeavy) {
 
 Info 'Installing Istinbat and its Python dependencies...'
 if ($SkipHeavy) {
-    Pip @('install', '--quiet', 'numpy', 'rank-bm25', 'markdown-it-py', 'pytest')
+    Pip @('install', '--quiet', 'numpy', 'rank-bm25', 'markdown-it-py', 'pymupdf>=1.26,<2', 'pytest')
     Pip @('install', '--quiet', '--no-deps', '-e', $ProjectRoot)
 } else {
     $installed = $false

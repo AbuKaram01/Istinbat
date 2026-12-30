@@ -14,7 +14,7 @@
       * the Python environment exists and its libraries came from the wheelhouse inside the installer (nothing
         downloaded, no compiler);
       * GTK and libadwaita load from that folder without being told where it is;
-      * PyTorch, chromadb, sentence-transformers, onnxruntime and llama-cpp-python import, with and without a
+      * PyTorch, chromadb, sentence-transformers, onnxruntime, PyMuPDF and llama-cpp-python import, with and without a
         console;
       * the llama.cpp of the installation runs on a processor without AVX-512 (it does not need AVX-512 itself, and
         picks the CPU backend that suits this processor);
@@ -141,13 +141,14 @@ import chromadb
 import llama_cpp
 import numpy
 import onnxruntime
+import pymupdf
 import sentence_transformers
 import torch
 
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
     handle.write(
-        "torch %s, chromadb %s, llama-cpp-python %s"
-        % (torch.__version__, chromadb.__version__, llama_cpp.__version__)
+        "torch %s, chromadb %s, llama-cpp-python %s, pymupdf %s"
+        % (torch.__version__, chromadb.__version__, llama_cpp.__version__, pymupdf.__version__)
     )
 '@
 
@@ -175,7 +176,7 @@ Set-Content -LiteralPath $libraryProbe -Encoding UTF8 -Value $libraryProbeSource
 foreach ($interpreter in 'python.exe', 'pythonw.exe') {
     Write-Host "    ${interpreter}: $(Get-LibraryAnswer $interpreter $libraryProbe)"
 }
-Ok 'PyTorch, chromadb, sentence-transformers, onnxruntime and llama-cpp-python load (with and without a console)'
+Ok 'PyTorch, chromadb, sentence-transformers, onnxruntime, PyMuPDF and llama-cpp-python load (with and without a console)'
 
 # 4c. llama.cpp. A processor without AVX-512 (an Intel Core i7-6820HQ) stopped with Windows error 0xC000001D (illegal
 # instruction) when a model was loaded, because the library inside the installer was compiled for AVX-512. The

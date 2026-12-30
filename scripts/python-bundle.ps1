@@ -277,8 +277,8 @@ function Get-WheelhouseProblem([string]$Folder, [string]$Minor = '') {
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder)) { return "there is no folder $Folder" }
     $names = @(Get-ChildItem -LiteralPath $Folder -Filter '*.whl' -ErrorAction SilentlyContinue |
                ForEach-Object { $_.Name.ToLower() })
-    foreach ($needed in 'llama_cpp_python-', 'torch-', 'chromadb-', 'sentence_transformers-', 'setuptools-',
-                         'wheel-') {
+    foreach ($needed in 'llama_cpp_python-', 'torch-', 'chromadb-', 'sentence_transformers-', 'pymupdf-',
+                         'setuptools-', 'wheel-') {
         if (-not @($names | Where-Object { $_.StartsWith($needed) })) {
             return "it has no $($needed.TrimEnd('-')) wheel (it has $($names.Count) wheels)"
         }

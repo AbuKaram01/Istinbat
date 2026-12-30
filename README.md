@@ -34,10 +34,15 @@ automatically after a period you choose.
 new or modified books are processed. A removed book goes to the Trash and
 leaves the index.
 
-**Books:** Istinbat reads plain-text `.txt` files. For PDFs and scanned
-books, convert them first with
-[KaramTC](https://github.com/AbuKaram01/KaramTC), which reads a PDF's text
-layer directly, runs OCR on scanned pages and saves a `.txt` file.
+**Books:** Istinbat reads text (`.txt`), PDF and Word (`.docx`) files. A
+PDF needs a text layer: a scanned book is only pictures of pages, so it is
+listed as not readable, and has to be converted first with
+[KaramTC](https://github.com/AbuKaram01/KaramTC), which runs OCR on
+scanned pages and saves a `.txt` file. Password-protected files and the old
+Word format (`.doc`, save it as `.docx`) are listed as not readable too.
+Arabic text in a PDF depends on how the PDF was made: most files extract
+correctly, but one that stores its letters in an unusual order (some fully
+vowelled texts, for instance) can come out with letters out of place.
 
 The interface is available in English and Arabic.
 
@@ -155,6 +160,7 @@ Models load when first needed, not when the window opens.
 [llama.cpp](https://github.com/ggml-org/llama.cpp) ·
 [ChromaDB](https://github.com/chroma-core/chroma) ·
 [sentence-transformers](https://github.com/huggingface/sentence-transformers) ·
+[PyMuPDF](https://github.com/pymupdf/PyMuPDF) ·
 [rank-bm25](https://github.com/dorianbrown/rank_bm25) ·
 [GTK 4](https://gtk.org) · [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/)
 

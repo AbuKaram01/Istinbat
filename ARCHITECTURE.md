@@ -39,7 +39,8 @@ src/istinbat/
 |------------------|----------------|
 | `engine.py` | `Engine`: `load`, `index_library`, `rebuild_index`, `remove_book`, `ask` |
 | `indexer.py`, `manifest.py` | Incremental indexing; which files are indexed and with which chunking |
-| `books.py`, `chunking.py`, `sentences.py` | Book discovery, sentence-aligned overlapping chunks |
+| `books.py`, `readers.py` | Book discovery; text from `.txt`, PDF and `.docx` files, why a file gave none, and the cache of that text |
+| `chunking.py`, `sentences.py` | Sentence-aligned overlapping chunks |
 | `arabic.py`, `tokenizer.py`, `language.py` | Arabic normalization and light stemming, keyword tokens, language detection |
 | `retrieval.py` | `Retriever`: vector search, BM25, rank fusion, reranking |
 | `rewriting.py`, `history.py` | Follow-up rewriting; in-memory turns for it |

@@ -28,7 +28,7 @@ jobs:
       - name: Python environment
         run: |
           python3 -m venv --system-site-packages .venv
-          .venv/bin/pip install numpy rank-bm25 markdown-it-py pytest ruff
+          .venv/bin/pip install numpy rank-bm25 markdown-it-py 'pymupdf>=1.26,<2' pytest ruff
           .venv/bin/pip install --no-deps -e .
       - run: .venv/bin/ruff check .
       - run: GSK_RENDERER=cairo xvfb-run -a .venv/bin/pytest -q
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install numpy rank-bm25 markdown-it-py pytest ruff
+      - run: pip install numpy rank-bm25 markdown-it-py 'pymupdf>=1.26,<2' pytest ruff
       - run: pip install --no-deps -e .
       - run: ruff check .
       - run: pytest -q
@@ -268,9 +268,10 @@ jobs:
       - name: The heavy libraries import
         shell: pwsh
         run: >
-          .venv\Scripts\python.exe -c "import sys, torch, llama_cpp, chromadb, sentence_transformers;
+          .venv\Scripts\python.exe -c "import sys, torch, llama_cpp, chromadb, sentence_transformers, pymupdf;
           print('python', sys.version); print('torch', torch.__version__, 'cuda', torch.cuda.is_available());
           print('llama-cpp-python', llama_cpp.__version__); print('chromadb', chromadb.__version__);
+          print('pymupdf', pymupdf.__version__);
           print('sentence-transformers', sentence_transformers.__version__)"
       - name: The Start menu entry points at something that exists
         shell: pwsh

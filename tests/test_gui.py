@@ -30,7 +30,8 @@ if not Gtk.init_check():
 from gui_fakes import SAMPLE_BOOKS
 from gui_support import build_app, buttons, pump, start
 
-from istinbat.core import Language
+from istinbat.core import IndexReport, Language
+from istinbat.core.models import ModelNotFoundError
 
 
 @pytest.fixture
@@ -49,6 +50,14 @@ def make_app(tmp_path):
             window.destroy()
         services.worker.shutdown(timeout=1)
     Gtk.Widget.set_default_direction(Gtk.TextDirection.LTR)
+
+
+def capture_toasts(window) -> list[str]:
+    """Record the text of every toast the window shows from now on."""
+    shown: list[str] = []
+    original = window.show_toast
+    window.show_toast = lambda message: (shown.append(message), original(message))[1]
+    return shown
 
 
 def ask(window, question):
@@ -132,27 +141,96 @@ def test_a_new_conversation_and_the_scope_list_need_no_loaded_models(make_app):
     assert window.current_conversation_id is None and services.engine is None and engine.loads == 0
 
 
-def test_indexing_from_the_library_loads_the_models_first(make_app):
+def test_indexing_from_the_library_does_not_load_the_models(make_app):
     app, services, engine = make_app()
     window = start(app, services, load=False)
     window.open_library()
     pump(0.3)
     window._library._index_button.emit("clicked")
-    pump(5, until=lambda: engine.index_runs == 1 and not window.is_busy)
+    pump(5, until=lambda: engine.offline_runs and not window.is_busy)
 
-    assert engine.loads == 1 and engine.index_runs == 1 and services.engine is engine
+    assert engine.offline_runs == ["index"] and engine.index_runs == 0
+    assert engine.loads == 0 and services.engine is None and services.load_error is None
+    assert window._stack.get_visible_child_name() == "main"
 
 
-def test_a_failed_load_while_indexing_shows_the_error_page_and_indexes_nothing(make_app):
-    app, services, engine = make_app(fail_load=True)
-    window = start(app, services, load=False)
+def test_indexing_with_the_models_already_loaded_uses_them(make_app):
+    app, services, engine = make_app()
+    window = start(app, services)
     window.open_library()
     pump(0.3)
     window._library._index_button.emit("clicked")
-    pump(5, until=lambda: services.load_error is not None)
+    pump(5, until=lambda: engine.index_runs == 1 and not window.is_busy)
+
+    assert engine.index_runs == 1 and engine.offline_runs == [] and engine.loads == 1
+
+
+def test_a_rebuild_does_not_load_the_models_either(make_app):
+    app, services, engine = make_app()
+    window = start(app, services, load=False)
+    window.open_library()
+    pump(0.3)
+    window._library.rebuild()
+    pump(5, until=lambda: engine.offline_runs and not window.is_busy)
+
+    assert engine.offline_runs == ["rebuild"] and engine.loads == 0 and services.engine is None
+
+
+def test_indexing_without_the_embedding_model_says_what_to_do_instead_of_failing_the_app(make_app):
+    app, services, engine = make_app()
+    engine.offline_failure = ModelNotFoundError("Embedding model is not configured")
+    window = start(app, services, load=False)
+    toasts = capture_toasts(window)
+    window.open_library()
+    pump(0.3)
+    window._library._index_button.emit("clicked")
+    pump(5, until=lambda: engine.offline_runs and not window.is_busy)
     pump(0.2)
 
-    assert window._stack.get_visible_child_name() == "error" and engine.index_runs == 0 and not window.is_busy
+    assert toasts == [window._t("library.failed.no_model")]
+    assert window._stack.get_visible_child_name() == "main" and engine.loads == 0 and not window.is_busy
+
+
+def test_any_other_indexing_failure_shows_its_message(make_app):
+    app, services, engine = make_app()
+    engine.offline_failure = RuntimeError("disk is full")
+    window = start(app, services, load=False)
+    toasts = capture_toasts(window)
+    window.open_library()
+    pump(0.3)
+    window._library._index_button.emit("clicked")
+    pump(5, until=lambda: engine.offline_runs and not window.is_busy)
+    pump(0.2)
+
+    assert toasts == [window._t("library.failed", message="disk is full")]
+
+
+def test_the_toast_after_indexing_mentions_the_files_that_could_not_be_read(make_app):
+    app, services, engine = make_app()
+    engine.offline_report = IndexReport(new_books=2, unreadable_books=1)
+    window = start(app, services, load=False)
+    toasts = capture_toasts(window)
+    window.open_library()
+    pump(0.3)
+    window._library._index_button.emit("clicked")
+    pump(5, until=lambda: engine.offline_runs and not window.is_busy)
+    pump(0.2)
+
+    assert toasts == [f"{window._t('library.indexed', count=2)}  {window._t('library.unreadable_note', count=1)}"]
+
+
+def test_nothing_to_index_says_so_and_loads_nothing(make_app):
+    app, services, engine = make_app()
+    engine.offline_report = IndexReport(unchanged_books=3)
+    window = start(app, services, load=False)
+    toasts = capture_toasts(window)
+    window.open_library()
+    pump(0.3)
+    window._library._index_button.emit("clicked")
+    pump(5, until=lambda: engine.offline_runs and not window.is_busy)
+    pump(0.2)
+
+    assert toasts == [window._t("progress.index.up_to_date")] and engine.loads == 0
 
 
 def test_asking_creates_a_titled_conversation_and_stores_the_turn(make_app):
@@ -235,6 +313,19 @@ def test_switching_language_rebuilds_the_window_and_keeps_the_conversation(make_
     pump(0.5)
     assert services.settings.app.language is Language.EN
     assert Gtk.Widget.get_default_direction() == Gtk.TextDirection.LTR
+
+
+def test_a_window_replaced_by_a_language_change_stops_listening_to_downloads(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    before = len(services.downloads._listeners)
+
+    app.activate_action("toggle-language", None)
+    pump(0.5)
+
+    assert app.get_active_window() is not window
+    assert len(services.downloads._listeners) == before
+    assert window._on_download_event not in services.downloads._listeners
 
 
 def test_the_language_choice_is_saved_to_the_settings_file(make_app, tmp_path):
@@ -354,7 +445,77 @@ def test_the_library_lists_the_books_with_their_status(make_app):
     assert window._navigation.get_visible_page().get_tag() == "library"
 
 
-def test_an_empty_library_points_to_karamtc_for_pdfs_and_scanned_books(make_app):
+def library_rows(window):
+    """The rows of the library list as (title, subtitle, badge text, badge style classes)."""
+    rows, row = [], window._library._list.get_first_child()
+    while row is not None:
+        badge = None
+        stack = [row]
+        while stack:
+            widget = stack.pop()
+            if isinstance(widget, Gtk.Label) and widget.has_css_class("status-badge"):
+                badge = widget
+            child = widget.get_first_child()
+            while child is not None:
+                stack.append(child)
+                child = child.get_next_sibling()
+        rows.append((row.get_title(), row.get_subtitle(), badge.get_label(), badge.get_css_classes()))
+        row = row.get_next_sibling()
+    return rows
+
+
+def test_pdf_and_word_books_are_listed_with_their_kind_and_unreadable_ones_with_the_reason(make_app):
+    from book_files import make_docx, make_pdf, make_scanned_pdf, paragraph
+
+    app, services, _ = make_app()
+    books = Path(services.settings.paths.books_dir)
+    for book in books.glob("*.txt"):
+        book.unlink()
+    make_pdf(books / "Alpha.pdf", "A pdf book with enough words in it to be a real book. " * 5)
+    make_docx(books / "Beta.docx", paragraph("نص عربي في ملف وورد. " * 10))
+    make_scanned_pdf(books / "Gamma.pdf")
+    window = start(app, services, load=False)
+    window.open_library()
+    pump(5, until=lambda: window._library._stack.get_visible_child_name() == "books")
+
+    by_title = {title: (subtitle, badge, classes) for title, subtitle, badge, classes in library_rows(window)}
+    assert list(by_title) == ["Alpha", "Beta", "Gamma"]
+    assert by_title["Alpha"][0].startswith("\u2066PDF\u2069") and "Characters:" in by_title["Alpha"][0]
+    assert by_title["Beta"][0].startswith("\u2066DOCX\u2069")
+    assert by_title["Alpha"][1] == "New" and "accent" in by_title["Alpha"][2]
+    assert by_title["Gamma"][0] == window._t("library.problem.no_text")
+    assert by_title["Gamma"][1] == "Not readable" and "error" in by_title["Gamma"][2]
+
+
+def test_the_add_books_dialog_offers_text_pdf_and_word_files(make_app):
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    book_filter = window._library._book_filter()
+
+    assert book_filter.get_name() == window._t("library.filter_books")
+    patterns = str(book_filter.to_gvariant().unpack())
+    # GTK turns a suffix into a pattern that ignores the case: "*.[pP][dD][fF]".
+    assert all(pattern in patterns for pattern in ("[tT][xX][tT]", "[pP][dD][fF]", "[dD][oO][cC][xX]")), patterns
+
+
+def test_the_library_shows_a_reading_page_until_the_first_scan_is_done(make_app, monkeypatch):
+    import threading
+
+    from istinbat.core.indexer import scan_library
+    from istinbat.gui import library_page
+
+    release = threading.Event()
+    monkeypatch.setattr(library_page, "scan_library", lambda settings: (release.wait(5), scan_library(settings))[1])
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    assert window._library._stack.get_visible_child_name() == "scanning"
+
+    release.set()
+    pump(5, until=lambda: window._library._stack.get_visible_child_name() == "books")
+    assert window._library._stack.get_visible_child_name() == "books"
+
+
+def test_an_empty_library_says_which_files_it_reads_and_points_to_karamtc_for_scanned_books(make_app):
     app, services, _ = make_app()
     for book in Path(services.settings.paths.books_dir).glob("*.txt"):
         book.unlink()
@@ -363,7 +524,8 @@ def test_an_empty_library_points_to_karamtc_for_pdfs_and_scanned_books(make_app)
     pump(2, until=lambda: window._library._stack.get_visible_child_name() == "empty")
 
     page = window._library._empty
-    assert "plain-text (.txt)" in page.get_description() and "Convert it to text with KaramTC" in page.get_description()
+    description = page.get_description()
+    assert "PDF or Word (.docx)" in description and "convert it to text with KaramTC" in description
     links = [button for button in buttons(page) if isinstance(button, Gtk.LinkButton)]
     assert [(link.get_label(), link.get_uri()) for link in links] == [
         ("Get KaramTC", "https://github.com/AbuKaram01/KaramTC"),
@@ -381,6 +543,7 @@ def test_the_karamtc_hint_is_translated_into_arabic(make_app):
 
     page = window._library._empty
     assert "KaramTC" in page.get_description() and "PDF" in page.get_description()
+    assert "Word" in page.get_description() and "ممسوح" in page.get_description()
     labels = [button.get_label() for button in buttons(page) if isinstance(button, Gtk.LinkButton)]
     assert labels == ["الحصول على KaramTC"]
 

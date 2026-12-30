@@ -59,6 +59,10 @@ class PathsConfig:
     conversations_db: str = field(default_factory=lambda: str(data_dir() / "conversations.db"))
     collection_name: str = "books_collection"
 
+    def text_cache_dir(self) -> str:
+        """Where the text of PDF and Word books is kept between scans: beside the manifest, so it follows the data."""
+        return os.path.join(os.path.dirname(self.manifest_file) or ".", "text_cache")
+
     def models_ready(self) -> bool:
         """Return whether the three models are chosen and present on disk."""
         chosen = (self.embedder_model, self.reranker_model, self.llm_model)

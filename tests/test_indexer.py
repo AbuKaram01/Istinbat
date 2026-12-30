@@ -4,11 +4,13 @@
 import os
 
 import pytest
+from book_files import make_docx, make_pdf, make_scanned_pdf, paragraph
 from conftest import BOOK_A, BOOK_B, FakeCollection, FakeEmbedder
 
 from istinbat.core import BookStatus, ProgressKey, index_library, rebuild_library, remove_book, scan_library
 from istinbat.core.indexer import indexed_book_names
 from istinbat.core.manifest import Manifest
+from istinbat.core.readers import Unreadable
 
 
 def run(settings, **overrides):
@@ -223,3 +225,127 @@ def test_removing_a_book_without_a_given_collection_opens_the_store_itself(setti
     monkeypatch.setattr("istinbat.core.indexer.open_collection", lambda _settings: collection)
 
     assert remove_book(settings, path) is True and collection.count() == 0
+
+
+# -- PDF and Word books -------------------------------------------------------
+
+def sources(collection):
+    return sorted({meta["source"] for _, meta in collection.rows.values()})
+
+
+def test_pdf_and_word_books_are_indexed_like_text_books(settings, write_book):
+    books = settings.paths.books_dir
+    write_book("plain", BOOK_A)
+    make_pdf(os.path.join(books, "pdf-book.pdf"), "The library keeps many books about computers and data. " * 12)
+    make_docx(os.path.join(books, "word-book.docx"), paragraph(BOOK_B))
+
+    report, collection, _ = run(settings)
+
+    assert report.new_books == 3 and report.unreadable_books == 0
+    assert sources(collection) == ["pdf-book", "plain", "word-book"]
+    assert indexed_book_names(settings) == ["pdf-book", "plain", "word-book"]
+    again, _, _ = run(settings, collection=collection)
+    assert again.nothing_to_do and again.unchanged_books == 3
+
+
+def test_a_pdf_that_has_no_text_is_listed_and_left_out_of_indexing(settings, write_book):
+    books = settings.paths.books_dir
+    write_book("plain", BOOK_A)
+    make_scanned_pdf(os.path.join(books, "scanned.pdf"))
+
+    infos = {info.name: info for info in scan_library(settings)}
+    assert infos["scanned"].status is BookStatus.UNREADABLE
+    assert infos["scanned"].problem is Unreadable.NO_TEXT and infos["scanned"].characters == 0
+    assert infos["plain"].status is BookStatus.NEW and infos["plain"].problem is None
+
+    report, collection, _ = run(settings)
+    assert report.new_books == 1 and report.unreadable_books == 1
+    assert sources(collection) == ["plain"]
+    assert not report.nothing_to_do                                  # The text book was new.
+    assert run(settings, collection=collection)[0].nothing_to_do
+
+
+def test_a_book_that_stops_being_readable_keeps_what_the_index_holds_of_it(settings):
+    path = os.path.join(settings.paths.books_dir, "book.docx")
+    make_docx(path, paragraph(BOOK_A))
+    collection = FakeCollection()
+    run(settings, collection=collection)
+    held = dict(collection.rows)
+
+    with open(path, "wb") as handle:               # Cut off while it is being copied, say.
+        handle.write(b"PK")
+    report, _, _ = run(settings, collection=collection)
+
+    assert report.unreadable_books == 1 and report.removed_books == 0 and report.nothing_to_do
+    assert collection.rows == held and Manifest.load(settings.paths.manifest_file).digest_of(path)
+    assert [info.status for info in scan_library(settings)] == [BookStatus.UNREADABLE]
+
+
+def test_a_pdf_and_a_text_file_of_the_same_book_both_stay_indexed_when_one_of_them_changes(settings, write_book):
+    books = settings.paths.books_dir
+    write_book("book", BOOK_A)
+    pdf = os.path.join(books, "book.pdf")
+    make_pdf(pdf, "Another text of the same book, kept as a pdf file. " * 10)
+    collection, embedder = FakeCollection(), FakeEmbedder()
+    run(settings, collection=collection, embedder=embedder)
+    both = dict(collection.rows)
+    assert len(both) > 1 and sources(collection) == ["book"]
+
+    write_book("book", BOOK_B)                                       # Only the text file changes.
+    report, _, _ = run(settings, collection=collection, embedder=embedder)
+
+    assert report.modified_books == 2 and report.unchanged_books == 0       # The pdf is indexed again with it.
+    pdf_rows = {key for key, (document, _) in both.items() if "same book" in document}
+    assert pdf_rows and pdf_rows <= set(collection.rows)            # Its passages are still there ...
+    assert any("نتائج معالجة" in document for document, _ in collection.rows.values())      # ... beside the new ones.
+    assert not any("الحاسوب جهاز" in document for document, _ in collection.rows.values())  # The old ones are gone.
+    assert run(settings, collection=collection, embedder=embedder)[0].nothing_to_do
+
+
+def test_deleting_one_of_two_books_with_the_same_name_indexes_the_other_again(settings, write_book):
+    books = settings.paths.books_dir
+    text = write_book("book", BOOK_A)
+    pdf = os.path.join(books, "book.pdf")
+    make_pdf(pdf, "A text that only the pdf file has, long enough to be indexed. " * 10)
+    collection, embedder = FakeCollection(), FakeEmbedder()
+    run(settings, collection=collection, embedder=embedder)
+
+    os.remove(pdf)
+    report, _, _ = run(settings, collection=collection, embedder=embedder)
+
+    assert report.removed_books == 1 and report.new_books == 1                # The text file comes back as new.
+    assert collection.count() > 0 and sources(collection) == ["book"]
+    assert not any("only the pdf" in document for document, _ in collection.rows.values())
+    assert Manifest.load(settings.paths.manifest_file).known_paths() == {text}
+
+
+def test_a_changed_book_that_shares_its_name_with_a_new_one_does_not_lose_the_new_ones_passages(settings, write_book):
+    write_book("book", BOOK_A)
+    collection, embedder = FakeCollection(), FakeEmbedder()
+    run(settings, collection=collection, embedder=embedder)
+
+    write_book("book", BOOK_B)
+    make_docx(os.path.join(settings.paths.books_dir, "book.docx"), paragraph("A word file of the same name. " * 20))
+    run(settings, collection=collection, embedder=embedder)
+
+    texts = " ".join(document for document, _ in collection.rows.values())
+    assert "نتائج معالجة" in texts and "word file of the same name" in texts
+
+
+# -- Nothing to index means no model is loaded ---------------------------------
+
+def test_there_is_no_work_without_books_and_no_embedder_is_loaded_for_it(settings, monkeypatch):
+    def forbidden(_settings):
+        raise AssertionError("no model should be loaded when there is nothing to index")
+
+    monkeypatch.setattr("istinbat.core.indexer.load_embedder", forbidden)
+    collection = FakeCollection()
+    report = index_library(settings, collection=collection)
+    assert report.nothing_to_do and collection.count() == 0
+
+
+def test_a_folder_of_unreadable_books_needs_no_embedder_either(settings, monkeypatch):
+    monkeypatch.setattr("istinbat.core.indexer.load_embedder", lambda _s: pytest.fail("a model was loaded"))
+    make_scanned_pdf(os.path.join(settings.paths.books_dir, "scan.pdf"))
+    report = index_library(settings, collection=FakeCollection())
+    assert report.nothing_to_do and report.unreadable_books == 1

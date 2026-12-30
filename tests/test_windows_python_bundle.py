@@ -65,7 +65,8 @@ def make_wheelhouse_folder(
     tag = f"cp{minor.replace('.', '')}"
     for name, wheel_tag in (("llama_cpp_python", f"{tag}-{tag}-win_amd64"), ("torch", f"{tag}-{tag}-win_amd64"),
                             ("chromadb", "py3-none-any"), ("sentence_transformers", "py3-none-any"),
-                            ("setuptools", "py3-none-any"), ("wheel", "py3-none-any"), ("rank_bm25", "py3-none-any")):
+                            ("setuptools", "py3-none-any"), ("wheel", "py3-none-any"), ("rank_bm25", "py3-none-any"),
+                            ("pymupdf", "cp310-abi3-win_amd64")):
         if name not in skip:
             (folder / f"{name}-1.0-{wheel_tag}.whl").write_bytes(b"x")
     (folder / "for-python.txt").write_text((marker or minor) + "\n", encoding="ascii")
@@ -264,7 +265,7 @@ def test_a_wheelhouse_is_complete_only_with_what_the_installation_needs(tmp_path
         (tmp_path / "unmarked" / wheel.name).write_bytes(b"x")
     # No marker: not verified for any Python.
     assert check(tmp_path / "unmarked") and not check(tmp_path / "unmarked", "3.14")
-    for missing in ("llama_cpp_python", "torch", "chromadb", "sentence_transformers", "setuptools", "wheel"):
+    for missing in ("llama_cpp_python", "torch", "chromadb", "sentence_transformers", "pymupdf", "setuptools", "wheel"):
         assert not check(make_wheelhouse_folder(tmp_path / f"no-{missing}", skip=(missing,))), missing
 
 
@@ -302,7 +303,7 @@ def make_project(folder: Path) -> Path:
     (folder / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["setuptools>=77", "wheel"]\n'
         '[project]\nname = "demo"\nversion = "1.0"\n'
-        'dependencies = ["torch", "chromadb", "sentence-transformers", "llama-cpp-python", '
+        'dependencies = ["torch", "chromadb", "sentence-transformers", "pymupdf", "llama-cpp-python", '
         '"PyGObject; sys_platform != \'win32\' and python_version < \'3\'"]\n',
         encoding="utf-8",
     )
@@ -312,7 +313,7 @@ def make_project(folder: Path) -> Path:
 def make_pip_index(folder: Path, llama_tag: str) -> Path:
     """A folder of empty wheels that pip can build the project's wheelhouse from (--no-index); the wheel of
     llama-cpp-python has the tag *llama_tag*."""
-    for name in ("torch", "chromadb", "sentence-transformers", "setuptools", "wheel"):
+    for name in ("torch", "chromadb", "sentence-transformers", "pymupdf", "setuptools", "wheel"):
         make_wheel(folder, name, version="80.0" if name == "setuptools" else "1.0")
     make_wheel(folder, "llama-cpp-python", tag=llama_tag)
     return folder

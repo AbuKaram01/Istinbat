@@ -12,6 +12,10 @@ The guide has three pages::
 It opens by itself the first time Istinbat starts without models, and from the main menu ("Welcome Guide")
 whenever the user wants it again. Downloads belong to the application's ``DownloadManager``, so pressing Close
 while a model downloads does not interrupt it.
+
+The first page has a language button, so the guide can be read in the language the user prefers. A language change
+builds a new window (see ``Application._rebuild_window``), so the guide is closed with ``close_for_language_switch``
+and opened again on the new window; that is not the user finishing the guide, so it is not marked as seen.
 """
 
 from __future__ import annotations
@@ -82,6 +86,7 @@ class WelcomeDialog(Adw.Dialog):
         self._t: Callable[..., str] = window.services.translate
         super().__init__(title=self._t("welcome.title"), content_width=_DIALOG_WIDTH, content_height=_DIALOG_HEIGHT)
         self._index = _PAGE_WELCOME
+        self._switching_language = False
 
         self._carousel = Adw.Carousel(
             interactive=False, allow_scroll_wheel=False, allow_mouse_drag=False, allow_long_swipes=False, vexpand=True,
@@ -93,7 +98,7 @@ class WelcomeDialog(Adw.Dialog):
             self._carousel.append(page)
 
         toolbar = Adw.ToolbarView(content=self._build_body())
-        toolbar.add_top_bar(Adw.HeaderBar(show_title=False))
+        toolbar.add_top_bar(self._build_header())
         toolbar.set_top_bar_style(Adw.ToolbarStyle.FLAT)
         self.set_child(toolbar)
         self.set_default_widget(self._next)
@@ -105,6 +110,16 @@ class WelcomeDialog(Adw.Dialog):
         self.connect("closed", self._on_closed)
 
     # --- Building ---
+
+    def _build_header(self) -> Adw.HeaderBar:
+        """The header bar: the language switch, which is only offered before the guide has been read."""
+        header = Adw.HeaderBar(show_title=False)
+        self._language = Gtk.Button(label=self._t("language.switch_to"), css_classes=["flat"])
+        self._language.set_tooltip_text(self._t("language.tooltip"))
+        # The same action as the main window's button, so both do exactly the same thing.
+        self._language.set_action_name("app.toggle-language")
+        header.pack_start(self._language)
+        return header
 
     def _build_body(self) -> Gtk.Box:
         # The toasts sit on the pages, so they never cover the Back / Next buttons.
@@ -146,10 +161,11 @@ class WelcomeDialog(Adw.Dialog):
     def _models_page(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=12, margin_bottom=12)
         box.append(Gtk.Label(label=self._t("welcome.models.title"), css_classes=["title-1"], wrap=True))
-        box.append(Gtk.Label(
+        self._models_description = Gtk.Label(
             label=self._t("welcome.models.description"),
             wrap=True, justify=Gtk.Justification.CENTER, css_classes=["dim-label"],
-        ))
+        )
+        box.append(self._models_description)
         box.append(self._downloads)
         self._note = Gtk.Label(wrap=True, xalign=0, css_classes=["caption", "dim-label"])
         box.append(self._note)
@@ -226,6 +242,7 @@ class WelcomeDialog(Adw.Dialog):
 
     def _sync_buttons(self) -> None:
         self._back.set_visible(self._index > _PAGE_WELCOME)
+        self._language.set_visible(self._index == _PAGE_WELCOME)
         if self._index == _PAGE_FINISH:
             ready = self._services.settings.paths.models_ready()
             self._next.set_label(self._t("welcome.start" if ready else "welcome.close"))
@@ -238,7 +255,16 @@ class WelcomeDialog(Adw.Dialog):
         """Show a toast inside the guide, where the user is looking."""
         self._toasts.add_toast(toast)
 
+    def close_for_language_switch(self) -> None:
+        """Close the guide because the window is about to be rebuilt in the other language.
+
+        The guide has not been read, so it is not marked as seen; the application opens a new one on the new window.
+        """
+        self._switching_language = True
+        self.force_close()
+
     def _on_closed(self, _dialog: Adw.Dialog) -> None:
         self._downloads.detach()
         self._services.downloads.unsubscribe(self._on_download_event)
-        self._services.mark_welcome_done()
+        if not self._switching_language:
+            self._services.mark_welcome_done()

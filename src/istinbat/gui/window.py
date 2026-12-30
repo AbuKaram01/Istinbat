@@ -59,7 +59,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.connect("close-request", self._on_close_request)
         services.downloads.subscribe(self._on_download_event)
-        self.connect("destroy", lambda _window: services.downloads.unsubscribe(self._on_download_event))
+        self.connect("destroy", lambda _window: self.release_services())
         self._show_initial_page()
 
     # -- Construction -------------------------------------------------------------
@@ -229,6 +229,14 @@ class MainWindow(Adw.ApplicationWindow):
         self._sidebar.set_sensitive(kind != "asking")
         self._chat.set_input_enabled(kind not in _LIBRARY_JOBS)
         self._library.set_actions_enabled(kind is None)
+
+    def release_services(self) -> None:
+        """Stop listening to the shared services.
+
+        The download manager holds this window through its listener, so a window that is replaced (a language change
+        builds a new one) must let go explicitly: it would otherwise stay alive, and keep reacting, until exit.
+        """
+        self.services.downloads.unsubscribe(self._on_download_event)
 
     def show_toast(self, message: str) -> None:
         self._toasts.add_toast(Adw.Toast(title=message))

@@ -21,6 +21,7 @@ the upstream file, unmodified.
 | rank-bm25 | 0.2.2 | Apache-2.0 | [text](rank-bm25.txt) | Keyword search |
 | sentence-transformers | 6.3.0 | Apache-2.0 | [license](sentence-transformers.txt), [NOTICE](sentence-transformers-NOTICE.txt) | Embedding and reranking |
 | llama-cpp-python | 0.3.38 | MIT | [text](llama-cpp-python.txt) | Language model binding |
+| PyMuPDF | 1.28.2 | AGPL-3.0 (dual-licensed) | [text](pymupdf.txt) | Reading PDF files; includes the MuPDF library |
 | PyGObject | — | LGPL-2.1-or-later | [text](pygobject.txt) | GTK bindings |
 
 ## Transitive dependencies
