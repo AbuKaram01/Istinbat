@@ -196,6 +196,14 @@ def test_multi_line_text_round_trips_and_the_placeholder_follows_the_content():
     assert entry._placeholder.get_visible() and entry.get_text() == ""
 
 
+def test_the_owner_hears_about_every_change_of_the_text():
+    changes = []
+    entry = MessageEntry("Ask…", "tip", lambda: None, on_changed=lambda: changes.append(entry.get_text()))
+    entry.set_text("abc")
+    entry.set_text("")
+    assert changes[-2:] == ["abc", ""]
+
+
 def test_the_entry_can_be_disabled():
     entry, _ = make_entry()
     entry.set_sensitive(False)

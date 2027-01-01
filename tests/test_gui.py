@@ -682,3 +682,57 @@ def test_a_language_change_keeps_the_sidebar_as_the_person_left_it(make_app):
     rebuilt = app.get_active_window()
 
     assert rebuilt is not window and not rebuilt._split.get_show_sidebar()
+
+
+# -- the send button -------------------------------------------------------------------------------
+
+def test_the_send_button_is_dimmed_until_there_is_something_to_send(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    chat = window._chat
+    assert not chat._send.get_sensitive()                       # An empty box: nothing to send.
+
+    chat._entry.set_text("سؤال")
+    assert chat._send.get_sensitive()
+    chat._entry.set_text("")
+    assert not chat._send.get_sensitive()
+
+
+def test_spaces_and_blank_lines_alone_do_not_count_as_a_question(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+
+    window._chat._entry.set_text("   \n  \n")
+    assert not window._chat._send.get_sensitive()
+    window._chat._entry.set_text("   سؤال \n")
+    assert window._chat._send.get_sensitive()
+
+
+def test_the_send_button_is_the_live_stop_button_while_answering_and_dims_again_afterwards(make_app):
+    app, services, _ = make_app(answer_delay=0.2)
+    window = start(app, services)
+    chat = window._chat
+    chat._entry.set_text("سؤال")
+    chat._on_send_clicked()
+    pump(0.3)
+
+    assert chat._asking and chat._entry.get_text() == "" and chat._send.get_sensitive()   # Stop, with an empty box.
+    chat._on_send_clicked()
+    assert not chat._send.get_sensitive()                       # A stop was asked for: wait for the wind-down.
+    pump(8, until=lambda: not window.is_busy)
+
+    assert not chat._asking and not chat._send.get_sensitive()  # Back to send, and nothing typed.
+    chat._entry.set_text("سؤال آخر")
+    assert chat._send.get_sensitive()
+
+
+def test_the_send_button_stays_dimmed_while_the_input_is_locked_for_the_library(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    chat = window._chat
+    chat._entry.set_text("سؤال")
+
+    window.set_busy("indexing")
+    assert not chat._entry.get_sensitive() and not chat._send.get_sensitive()
+    window.set_busy(None)
+    assert chat._entry.get_sensitive() and chat._send.get_sensitive()

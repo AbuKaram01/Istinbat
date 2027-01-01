@@ -21,9 +21,16 @@ _SUBMIT_KEYS = (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
 class MessageEntry(Gtk.Box):
     """A growing text box with a placeholder, sized for chat messages (and Markdown)."""
 
-    def __init__(self, placeholder: str, tooltip: str, on_submit: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        placeholder: str,
+        tooltip: str,
+        on_submit: Callable[[], None],
+        on_changed: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(hexpand=True)
         self._on_submit = on_submit
+        self._on_text_changed = on_changed
 
         self._view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False)
         self._view.add_css_class("message-input")
@@ -70,6 +77,8 @@ class MessageEntry(Gtk.Box):
 
     def _on_changed(self, _buffer: Gtk.TextBuffer) -> None:
         self._placeholder.set_visible(self._buffer.get_char_count() == 0)
+        if self._on_text_changed is not None:
+            self._on_text_changed()
 
     def _on_key_pressed(
         self, _controller: Gtk.EventControllerKey, keyval: int, _keycode: int, state: Gdk.ModifierType,

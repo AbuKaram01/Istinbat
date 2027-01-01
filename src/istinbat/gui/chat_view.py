@@ -41,6 +41,8 @@ class ChatView(Gtk.Box):
         self._history = self._new_history()
         self._task: Task | None = None
         self._asking = False
+        self._stopping = False          # A stop was asked for and the answer has not wound down yet.
+        self._input_enabled = True
 
         self.scope_button = ScopeButton(self._t, self._on_scope_changed)
         self._empty = Adw.StatusPage(
@@ -59,7 +61,10 @@ class ChatView(Gtk.Box):
         self._stack.add_named(self._empty, "empty")
         self._stack.add_named(self._scroller, "messages")
 
-        self._entry = MessageEntry(self._t("chat.placeholder"), self._t("chat.input.tooltip"), self._on_send_clicked)
+        self._entry = MessageEntry(
+            self._t("chat.placeholder"), self._t("chat.input.tooltip"), self._on_send_clicked,
+            on_changed=self._update_send_button,
+        )
         self._send = Gtk.Button(valign=Gtk.Align.END, margin_bottom=2)
         self._send.add_css_class("circular")
         self._send.connect("clicked", self._on_send_clicked)
@@ -82,8 +87,9 @@ class ChatView(Gtk.Box):
         self._refresh_scope(self._current_scope())
 
     def set_input_enabled(self, enabled: bool) -> None:
+        self._input_enabled = enabled
         self._entry.set_sensitive(enabled)
-        self._send.set_sensitive(enabled or self._asking)
+        self._update_send_button()
 
     def open_conversation(self, conversation_id: int | None) -> None:
         """Show a stored conversation, or the empty new-conversation state for ``None``."""
@@ -129,7 +135,8 @@ class ChatView(Gtk.Box):
     def _stop(self) -> None:
         if self._task is not None:
             self._task.cancel()
-        self._send.set_sensitive(False)
+        self._stopping = True
+        self._update_send_button()
 
     def _submit(self, question: str) -> None:
         if not question or self._window.is_busy:
@@ -198,6 +205,7 @@ class ChatView(Gtk.Box):
 
     def _set_asking(self, asking: bool) -> None:
         self._asking = asking
+        self._stopping = self._stopping and asking
         self._task = self._task if asking else None
         self._show_send_button()
         self._window.set_busy("asking" if asking else None)
@@ -206,12 +214,17 @@ class ChatView(Gtk.Box):
         stop = self._asking
         self._send.set_icon_name("media-playback-stop-symbolic" if stop else "go-up-symbolic")
         self._send.set_tooltip_text(self._t("chat.stop" if stop else "chat.send"))
-        self._send.set_sensitive(True)
+        self._update_send_button()
         for css_class, wanted in (("suggested-action", not stop), ("destructive-action", stop)):
             if wanted:
                 self._send.add_css_class(css_class)
             else:
                 self._send.remove_css_class(css_class)
+
+    def _update_send_button(self) -> None:
+        """Dim the button while there is nothing to send; while an answer runs it is the stop button and stays live."""
+        has_question = self._input_enabled and bool(self._entry.get_text().strip())
+        self._send.set_sensitive(not self._stopping if self._asking else has_question)
 
     # -- Scope and helpers --------------------------------------------------------
 
