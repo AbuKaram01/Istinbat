@@ -144,7 +144,8 @@ istinbat
 
 1. **Download the models:** the Welcome Guide on first launch, or
    *Preferences → Download models*.
-2. **Library:** choose your books folder, **Add Books**, press **Index**.
+2. **Library:** open it from the main menu (the Welcome Guide's last page leads there too), choose your books
+   folder, **Add Books**, press **Index**.
 3. **Ask:** type a question in the chat.
 
 Models load when first needed, not when the window opens.

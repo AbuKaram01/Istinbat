@@ -74,8 +74,16 @@ def labels(dialog):
     return dialog._next.get_label(), dialog._back.get_visible()
 
 
-def go_to_the_last_page(dialog):
+def go_to_the_finish_page(dialog):
+    """The third page, which says what is ready and what is missing."""
     for _ in range(2):
+        dialog._next.emit("clicked")
+    pump(0.2)
+
+
+def go_to_the_last_page(dialog):
+    """The fourth page, with the buttons that lead on to the Library and Preferences."""
+    for _ in range(3):
         dialog._next.emit("clicked")
     pump(0.2)
 
@@ -126,7 +134,7 @@ def test_closing_the_guide_is_remembered_in_the_settings_file(make_app, tmp_path
 
 # -- the pages -------------------------------------------------------------------------------------
 
-def test_the_guide_walks_through_three_pages_with_back_and_next(make_app):
+def test_the_guide_walks_through_four_pages_with_back_and_next(make_app):
     app, services, _ = make_app()
     dialog = guide_of(start(app, services, load=False))
 
@@ -134,7 +142,11 @@ def test_the_guide_walks_through_three_pages_with_back_and_next(make_app):
     dialog._next.emit("clicked")
     assert dialog._index == 1 and labels(dialog) == ("Next", True)
     dialog._next.emit("clicked")
-    assert dialog._index == 2 and labels(dialog) == ("Close", True)
+    assert dialog._index == 2 and labels(dialog) == ("Next", True)
+    dialog._next.emit("clicked")
+    assert dialog._index == 3 and labels(dialog) == ("Close", True)      # Models are missing, so it says Close.
+    dialog._back.emit("clicked")
+    assert dialog._index == 2
     dialog._back.emit("clicked")
     assert dialog._index == 1
 
@@ -167,40 +179,109 @@ def test_the_models_page_lists_the_same_rows_as_preferences_without_a_menu_aroun
     assert services.settings.paths.models_dir in dialog._note.get_label()
 
 
-def test_the_last_page_says_which_models_are_missing(make_app):
+def test_the_finish_page_says_which_models_are_missing(make_app):
     app, services, _ = make_app()
     dialog = guide_of(start(app, services, load=False))
-    go_to_the_last_page(dialog)
+    go_to_the_finish_page(dialog)
 
     assert dialog._finish.get_title() == "Almost there"
     text = dialog._finish.get_description()
     assert "an embedding model, a reranking model and a language model" in text
 
 
-def test_the_last_page_names_only_what_is_still_missing(make_app, tmp_path):
+def test_the_finish_page_names_only_what_is_still_missing(make_app, tmp_path):
     app, services, _ = make_app()
     window = start(app, services, load=False)
     dialog = guide_of(window)
     path = tmp_path / "embedder"
     path.write_bytes(b"x")
     services.settings.paths.embedder_model = str(path)
-    go_to_the_last_page(dialog)
+    go_to_the_finish_page(dialog)
 
     text = dialog._finish.get_description()
     assert "an embedding model" not in text and "a reranking model and a language model" in text
 
 
-def test_with_every_model_present_the_last_page_says_all_set_and_offers_to_start(make_app, tmp_path):
+def test_with_every_model_present_the_finish_page_says_all_set_and_the_last_page_offers_to_start(make_app, tmp_path):
     app, services, _ = make_app()
     window = start(app, services, load=False)
     dialog = guide_of(window)
     choose_all_models(services, tmp_path)
-    go_to_the_last_page(dialog)
+    go_to_the_finish_page(dialog)
 
-    assert dialog._finish.get_title() == "You’re all set" and labels(dialog)[0] == "Start Asking"
+    assert dialog._finish.get_title() == "You’re all set" and labels(dialog)[0] == "Next"
+    go_to_the_last_page(dialog)
+    assert labels(dialog)[0] == "Start Asking"
     dialog._next.emit("clicked")                                    # On the last page the button closes the guide.
     pump(0.5)
     assert window.get_visible_dialog() is None
+
+
+# -- the last page: on to the library and the preferences -------------------------------------------
+
+def test_the_last_page_leads_on_to_indexing_with_a_library_and_a_preferences_button(make_app):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+    go_to_the_last_page(dialog)
+
+    assert dialog._index == 3 and dialog._carousel.get_n_pages() == 4
+    assert dialog._library_button.get_label() == "Open Library"
+    assert dialog._preferences_button.get_label() == "Open Preferences"
+    assert dialog._index_status.get_title() == "Index your books"
+    assert "press Index" in dialog._index_status.get_description()
+
+
+def test_the_library_button_closes_the_guide_and_opens_the_library(make_app, tmp_path):
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    dialog = guide_of(window)
+    go_to_the_last_page(dialog)
+
+    dialog._library_button.emit("clicked")
+    pump(1.5, until=lambda: window._navigation.get_visible_page().get_tag() == "library")
+
+    assert window._navigation.get_visible_page().get_tag() == "library"
+    assert not isinstance(window.get_visible_dialog(), WelcomeDialog)
+    assert load_settings(tmp_path / "run0" / "settings.json").app.welcome_done      # Leaving this way counts as done.
+
+
+def test_the_preferences_button_closes_the_guide_and_opens_the_preferences(make_app):
+    from istinbat.gui.preferences import PreferencesDialog
+
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    dialog = guide_of(window)
+    go_to_the_last_page(dialog)
+
+    dialog._preferences_button.emit("clicked")
+    pump(1.5, until=lambda: isinstance(window.get_visible_dialog(), PreferencesDialog))
+
+    assert isinstance(window.get_visible_dialog(), PreferencesDialog)
+    assert window._navigation.get_visible_page().get_tag() == "chat"
+
+
+def test_closing_from_the_last_page_with_its_own_button_opens_nothing_else(make_app):
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    dialog = guide_of(window)
+    go_to_the_last_page(dialog)
+
+    dialog._next.emit("clicked")
+    pump(1.0)
+
+    assert window.get_visible_dialog() is None and window._navigation.get_visible_page().get_tag() == "chat"
+
+
+def test_the_last_page_is_translated_into_arabic(make_app):
+    app, services, _ = make_app()
+    services.set_language(Language.AR)
+    dialog = guide_of(start(app, services, load=False))
+    go_to_the_last_page(dialog)
+
+    assert dialog._library_button.get_label() == "فتح المكتبة"
+    assert dialog._preferences_button.get_label() == "فتح التفضيلات"
+    assert dialog._index_status.get_title() == "افهرس كتبك"
+    assert dialog._next.get_label() == "إغلاق"
 
 
 # -- downloading from the guide --------------------------------------------------------------------
@@ -245,12 +326,12 @@ def test_closing_the_guide_does_not_stop_a_download_that_is_running(make_app, do
     assert services.settings.paths.embedder_model.endswith(EMBEDDER.directory)
 
 
-def test_the_last_page_mentions_a_download_that_carries_on_in_the_background(make_app, downloader):
+def test_the_finish_page_mentions_a_download_that_carries_on_in_the_background(make_app, downloader):
     app, services, _ = make_app()
     window = start(app, services, load=False)
     dialog = guide_of(window)
     download(window, dialog, EMBEDDER.key)
-    go_to_the_last_page(dialog)
+    go_to_the_finish_page(dialog)
 
     assert "carries on in the background" in dialog._finish.get_description()
 
@@ -394,5 +475,5 @@ def test_the_guide_is_translated_into_arabic(make_app):
 
     assert dialog.get_title() == "مرحباً"
     assert dialog._next.get_label() == "التالي"
-    go_to_the_last_page(dialog)
+    go_to_the_finish_page(dialog)
     assert dialog._finish.get_title() == "أوشكنا على الانتهاء" and "نموذج التضمين" in dialog._finish.get_description()

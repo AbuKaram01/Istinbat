@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The first-run welcome guide: what Istinbat does, then getting the models it needs.
+"""The first-run welcome guide: what Istinbat does, getting the models it needs, then indexing the books.
 
-The guide has three pages::
+The guide has four pages::
 
     1. Welcome        what the app does, in three lines
     2. Models         the same download rows as Preferences, with progress and stop
     3. Finish         what is ready and what is still missing
+    4. Index          buttons that lead on to the Library (add and index books) or to Preferences
 
 It opens by itself the first time Istinbat starts without models, and from the main menu ("Welcome Guide")
 whenever the user wants it again. Downloads belong to the application's ``DownloadManager``, so pressing Close
@@ -16,6 +17,9 @@ while a model downloads does not interrupt it.
 The first page has a language button, so the guide can be read in the language the user prefers. A language change
 builds a new window (see ``Application._rebuild_window``), so the guide is closed with ``close_for_language_switch``
 and opened again on the new window; that is not the user finishing the guide, so it is not marked as seen.
+
+The last page's buttons close the guide, and only once it has closed do they open the Library or Preferences, so the
+new page is not shown while the guide is still sliding away.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ if TYPE_CHECKING:
     from .window import MainWindow
 
 # Positions of the pages in the carousel.
-_PAGE_WELCOME, _PAGE_MODELS, _PAGE_FINISH = 0, 1, 2
+_PAGE_WELCOME, _PAGE_MODELS, _PAGE_FINISH, _PAGE_INDEX = 0, 1, 2, 3
 
 _DIALOG_WIDTH = 520
 _DIALOG_HEIGHT = 700
@@ -75,25 +79,27 @@ def _scrolled(content: Gtk.Widget) -> Gtk.ScrolledWindow:
 
 
 class WelcomeDialog(Adw.Dialog):
-    """The welcome guide: an introduction, the model download rows and a summary of what is ready.
+    """The welcome guide: an introduction, the model download rows, what is ready and the way on to indexing.
 
     Args:
         window: The main window, which owns the shared services and the downloads.
     """
 
     def __init__(self, window: MainWindow) -> None:
+        self._window = window
         self._services = window.services
         self._t: Callable[..., str] = window.services.translate
         super().__init__(title=self._t("welcome.title"), content_width=_DIALOG_WIDTH, content_height=_DIALOG_HEIGHT)
         self._index = _PAGE_WELCOME
         self._switching_language = False
+        self._destination: str | None = None    # The application action to run once the guide has closed.
 
         self._carousel = Adw.Carousel(
             interactive=False, allow_scroll_wheel=False, allow_mouse_drag=False, allow_long_swipes=False, vexpand=True,
         )
         self._downloads = ModelDownloadGroup(self, self._services, None, self._on_models_changed, flat=True)
         self._downloads.expand_language_models()
-        self._pages = [self._welcome_page(), self._models_page(), self._finish_page()]
+        self._pages = [self._welcome_page(), self._models_page(), self._finish_page(), self._index_page()]
         for page in self._pages:
             self._carousel.append(page)
 
@@ -175,6 +181,26 @@ class WelcomeDialog(Adw.Dialog):
         self._finish = Adw.StatusPage(icon_name="object-select-symbolic", title="", description="")
         return _scrolled(self._finish)
 
+    def _index_page(self) -> Gtk.Widget:
+        """The last page: the way on to the Library, where books are added and indexed, or to Preferences."""
+        self._library_button = Gtk.Button(
+            label=self._t("welcome.index.library"), css_classes=["suggested-action", "pill"], width_request=_NEXT_WIDTH,
+        )
+        self._library_button.connect("clicked", lambda _button: self._leave_for("library"))
+        self._preferences_button = Gtk.Button(
+            label=self._t("welcome.index.preferences"), css_classes=["pill"], width_request=_NEXT_WIDTH,
+        )
+        self._preferences_button.connect("clicked", lambda _button: self._leave_for("preferences"))
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER, margin_top=6)
+        actions.append(self._library_button)
+        actions.append(self._preferences_button)
+        self._index_status = Adw.StatusPage(
+            icon_name="accessories-dictionary-symbolic", title=self._t("welcome.index.title"),
+            description=self._t("welcome.index.description"), child=actions,
+        )
+        self._index_status.add_css_class("compact")    # A smaller icon, so both buttons fit without scrolling.
+        return _scrolled(self._index_status)
+
     # --- State ---
 
     def _on_download_event(self, _event: object) -> None:
@@ -225,7 +251,7 @@ class WelcomeDialog(Adw.Dialog):
     # --- Navigation ---
 
     def _go(self, index: int) -> None:
-        self._index = max(_PAGE_WELCOME, min(index, _PAGE_FINISH))
+        self._index = max(_PAGE_WELCOME, min(index, _PAGE_INDEX))
         self._carousel.scroll_to(self._pages[self._index], True)
         if self._index == _PAGE_MODELS:
             self._downloads.refresh()
@@ -235,15 +261,20 @@ class WelcomeDialog(Adw.Dialog):
         self._sync_buttons()
 
     def _on_next(self, _button: Gtk.Button) -> None:
-        if self._index == _PAGE_FINISH:
+        if self._index == _PAGE_INDEX:
             self.close()
         else:
             self._go(self._index + 1)
 
+    def _leave_for(self, action: str) -> None:
+        """Close the guide, then run the application action ``action`` ("library" or "preferences")."""
+        self._destination = action
+        self.close()
+
     def _sync_buttons(self) -> None:
         self._back.set_visible(self._index > _PAGE_WELCOME)
         self._language.set_visible(self._index == _PAGE_WELCOME)
-        if self._index == _PAGE_FINISH:
+        if self._index == _PAGE_INDEX:
             ready = self._services.settings.paths.models_ready()
             self._next.set_label(self._t("welcome.start" if ready else "welcome.close"))
         else:
@@ -268,3 +299,5 @@ class WelcomeDialog(Adw.Dialog):
         self._services.downloads.unsubscribe(self._on_download_event)
         if not self._switching_language:
             self._services.mark_welcome_done()
+        if self._destination is not None:
+            self._window.get_application().activate_action(self._destination, None)
