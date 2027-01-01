@@ -46,6 +46,7 @@ class Application(Adw.Application):
         for name, callback, shortcuts in (
             ("quit", lambda *_: self.quit(), ["<primary>q"]),
             ("about", self._on_about, []),
+            ("library", self._on_library, []),
             ("preferences", self._on_preferences, ["<primary>comma"]),
             ("download-models", self._on_download_models, []),
             ("new-conversation", self._on_new_conversation, ["<primary>n"]),
@@ -159,9 +160,11 @@ class Application(Adw.Application):
     def _rebuild_window(self, old: MainWindow) -> None:
         """Right-to-left layout only applies to new widgets, so a language change builds a new window."""
         conversation_id = old.current_conversation_id
+        sidebar_wanted = old.sidebar_wanted
         self._apply_direction()
         new = MainWindow(self, self.services)
         self._window = new
+        new.set_sidebar_wanted(sidebar_wanted)
         new.present()
         new.open_conversation(conversation_id)
         old.release_services()
@@ -179,6 +182,10 @@ class Application(Adw.Application):
     def _on_new_conversation(self, *_args: object) -> None:
         if self._window is not None and not self._window.is_busy:
             self._window.new_conversation()
+
+    def _on_library(self, *_args: object) -> None:
+        if self._window is not None:
+            self._window.open_library()
 
     def _on_preferences(self, *_args: object) -> None:
         from .preferences import PreferencesDialog

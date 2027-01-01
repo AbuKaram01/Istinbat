@@ -82,6 +82,7 @@ class LibraryPage(Adw.NavigationPage):
         self._index_button = Gtk.Button(label=self._t("library.index"), css_classes=["suggested-action"])
         self._index_button.connect("clicked", lambda _b: self._run(self._services.index_library))
         header = Adw.HeaderBar()
+        header.pack_start(window.make_sidebar_toggle())
         header.pack_end(self._index_button)
         header.pack_end(self._add_button)
 

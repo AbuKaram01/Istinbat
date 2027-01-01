@@ -42,7 +42,7 @@ def test_the_main_menu_calls_the_about_entry_just_about(running_app):
     model = menu_button.get_menu_model()
 
     labels = [model.get_item_attribute_value(i, "label", None).get_string() for i in range(model.get_n_items())]
-    assert labels == ["Preferences", "Welcome Guide", "About", "Quit"]
+    assert labels == ["Library", "Preferences", "Welcome Guide", "About", "Quit"]
 
 
 def test_the_about_dialog_has_every_field_the_other_programs_fill_in(running_app):

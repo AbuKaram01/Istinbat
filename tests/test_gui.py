@@ -20,7 +20,7 @@ gi = pytest.importorskip("gi")
 try:
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Gtk
+    from gi.repository import Adw, Gtk
 except (ValueError, ImportError):
     pytest.skip("GTK 4 / libadwaita are not installed", allow_module_level=True)
 
@@ -589,3 +589,96 @@ def test_preferences_changes_are_saved_immediately(make_app, tmp_path):
 
     saved = (tmp_path / "run0" / "settings.json").read_text(encoding="utf-8")
     assert '"top_sources": 5' in saved and '"threads": 3' in saved and '"batch_threads": 3' in saved
+
+
+# -- the sidebar -----------------------------------------------------------------------------------
+
+def sidebar_toggles(window):
+    """Every button in the window that shows or hides the sidebar: one in each page header."""
+    tooltip = window._t("sidebar.toggle")
+    return [b for b in buttons(window) if isinstance(b, Gtk.ToggleButton) and b.get_tooltip_text() == tooltip]
+
+
+def test_the_sidebar_holds_only_the_conversations_and_the_new_conversation_button(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    ask(window, "سؤال")
+
+    tooltips = sorted(b.get_tooltip_text() for b in buttons(window._sidebar) if b.get_tooltip_text())
+    assert tooltips == sorted([window._t("sidebar.new"), window._t("sidebar.delete")])    # One row, one delete button.
+    assert not [b for b in buttons(window._sidebar) if isinstance(b.get_child(), Adw.ButtonContent)]   # No footer.
+
+
+def test_the_toggle_hides_the_sidebar_and_shows_it_again(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    [toggle] = sidebar_toggles(window)
+    assert window._split.get_show_sidebar() and toggle.get_active()
+
+    toggle.emit("clicked")
+    assert not window._split.get_show_sidebar() and not toggle.get_active()
+    toggle.emit("clicked")
+    assert window._split.get_show_sidebar() and toggle.get_active()
+
+
+def test_the_library_header_has_its_own_toggle_that_stays_in_step_with_the_chat_one(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    window.open_library()
+    chat_toggle, library_toggle = sidebar_toggles(window)
+
+    library_toggle.emit("clicked")
+    assert not window._split.get_show_sidebar() and not chat_toggle.get_active()
+    chat_toggle.emit("clicked")
+    assert window._split.get_show_sidebar() and library_toggle.get_active()
+
+
+def test_a_narrow_window_tucks_the_sidebar_away_and_a_wide_one_gets_it_back_as_it_was(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+
+    window._split.set_collapsed(True)                                   # What the breakpoint does below 640sp.
+    assert not window._split.get_show_sidebar()
+    window._split.set_collapsed(False)
+    assert window._split.get_show_sidebar()
+
+    sidebar_toggles(window)[0].emit("clicked")                          # Hidden on purpose in a wide window...
+    window._split.set_collapsed(True)
+    window._split.set_collapsed(False)
+    assert not window._split.get_show_sidebar()                         # ...so it stays hidden when wide again.
+
+
+def test_choosing_a_conversation_slides_the_floating_sidebar_away_but_leaves_a_docked_one(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    ask(window, "السؤال الأول")
+    first_id = window.current_conversation_id
+
+    window._on_select_conversation(first_id)
+    assert window._split.get_show_sidebar()                             # Beside the chat it stays where it is.
+
+    window._split.set_collapsed(True)
+    window._split.set_show_sidebar(True)
+    window._on_select_conversation(first_id)
+    assert not window._split.get_show_sidebar()
+
+
+def test_the_library_entry_of_the_main_menu_opens_the_library(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+
+    app.activate_action("library", None)
+    pump(0.3)
+    assert window._navigation.get_visible_page().get_tag() == "library"
+
+
+def test_a_language_change_keeps_the_sidebar_as_the_person_left_it(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    sidebar_toggles(window)[0].emit("clicked")
+
+    app.activate_action("toggle-language", None)
+    pump(0.5)
+    rebuilt = app.get_active_window()
+
+    assert rebuilt is not window and not rebuilt._split.get_show_sidebar()

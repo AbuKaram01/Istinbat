@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The conversation list and the Library / Preferences shortcuts."""
+"""The conversation list."""
 
 from __future__ import annotations
 
@@ -19,7 +19,9 @@ from .formatting import day_bucket
 from .widgets import apply_text_direction
 
 
-class Sidebar(Adw.NavigationPage):
+class Sidebar(Adw.Bin):
+    """The conversations, newest first. Library and Preferences are in the main menu, not down here."""
+
     def __init__(
         self,
         translate: Callable[..., str],
@@ -27,10 +29,8 @@ class Sidebar(Adw.NavigationPage):
         on_select: Callable[[int], None],
         on_delete: Callable[[int], None],
         on_new: Callable[[], None],
-        on_library: Callable[[], None],
-        on_preferences: Callable[[], None],
     ) -> None:
-        super().__init__(title=translate("sidebar.title"))
+        super().__init__()
         self._translate = translate
         self._on_select = on_select
         self._on_delete = on_delete
@@ -38,6 +38,7 @@ class Sidebar(Adw.NavigationPage):
 
         view = Adw.ToolbarView()
         header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title=translate("sidebar.title"), subtitle=""))
         new_button = Gtk.Button(icon_name="list-add-symbolic")
         new_button.set_tooltip_text(translate("sidebar.new"))
         new_button.connect("clicked", lambda _b: on_new())
@@ -51,17 +52,6 @@ class Sidebar(Adw.NavigationPage):
         scroller.set_child(self._list)
         view.set_content(scroller)
 
-        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=6, margin_bottom=6)
-        for icon, key, callback in (
-            ("accessories-dictionary-symbolic", "sidebar.library", on_library),
-            ("emblem-system-symbolic", "sidebar.preferences", on_preferences),
-        ):
-            button = Gtk.Button(css_classes=["flat"])
-            content = Adw.ButtonContent(icon_name=icon, label=translate(key), halign=Gtk.Align.START)
-            button.set_child(content)
-            button.connect("clicked", lambda _b, cb=callback: cb())
-            footer.append(button)
-        view.add_bottom_bar(footer)
         self.set_child(view)
 
     def set_conversations(self, conversations: Sequence[Conversation], selected_id: int | None) -> None:

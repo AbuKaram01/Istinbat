@@ -23,7 +23,7 @@ from .library_page import LibraryPage
 from .model_downloads import model_name
 from .sidebar import Sidebar
 from .status_pages import ErrorPage, LoadingPage
-from .widgets import confirm, window_buttons
+from .widgets import confirm, sidebar_toggle, window_buttons
 
 _DEFAULT_SIZE = (1000, 640)
 _MINIMUM_SIZE = (360, 480)
@@ -39,6 +39,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.services = services
         self._t = services.translate
         self._busy: str | None = None
+        self._sidebar_wanted = True    # Whether the person wants the sidebar open on a window wide enough for it.
         self._after_load: Callable[[], None] | None = None    # What to do once the models have loaded.
 
         self.set_title("Istinbat")
@@ -64,15 +65,17 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- Construction -------------------------------------------------------------
 
-    def _build_main(self) -> Adw.NavigationSplitView:
-        self._split = Adw.NavigationSplitView()
+    def _build_main(self) -> Adw.OverlaySplitView:
+        # On a wide window the sidebar sits beside the chat; on a narrow one it slides over it. Either way the
+        # toggle button in the page headers shows and hides it.
+        self._split = Adw.OverlaySplitView()
+        self._split.connect("notify::collapsed", self._on_split_collapsed)
+        self._split.connect("notify::show-sidebar", self._on_sidebar_shown)
         self._sidebar = Sidebar(
             self._t,
             on_select=self._on_select_conversation,
             on_delete=self._on_delete_conversation,
             on_new=self.new_conversation,
-            on_library=self.open_library,
-            on_preferences=lambda: self.get_application().activate_action("preferences", None),
         )
         self._split.set_sidebar(self._sidebar)
 
@@ -81,6 +84,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._title = Adw.WindowTitle(title=self._t("chat.new_title"), subtitle="")
 
         header = Adw.HeaderBar()
+        header.pack_start(self.make_sidebar_toggle())
         header.set_title_widget(self._title)
         language, primary = window_buttons(self._t)
         header.pack_end(primary)
@@ -92,12 +96,42 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._navigation = Adw.NavigationView()
         self._navigation.add(Adw.NavigationPage(title="Istinbat", tag="chat", child=chat_view))
-        self._split.set_content(Adw.NavigationPage(title="Istinbat", tag="content", child=self._navigation))
+        self._split.set_content(self._navigation)
 
         breakpoint_ = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(_COLLAPSE_CONDITION))
         breakpoint_.add_setter(self._split, "collapsed", True)
         self.add_breakpoint(breakpoint_)
         return self._split
+
+    # -- Sidebar ------------------------------------------------------------------
+
+    def make_sidebar_toggle(self) -> Gtk.ToggleButton:
+        """A button for a page header that shows and hides the conversation sidebar."""
+        return sidebar_toggle(self._t, self._split)
+
+    @property
+    def sidebar_wanted(self) -> bool:
+        """Whether the sidebar is open, or would be if the window were wide enough to show it beside the chat."""
+        return self._sidebar_wanted
+
+    def set_sidebar_wanted(self, wanted: bool) -> None:
+        self._sidebar_wanted = wanted
+        if not self._split.get_collapsed():
+            self._split.set_show_sidebar(wanted)
+
+    def _on_split_collapsed(self, split: Adw.OverlaySplitView, _pspec: object) -> None:
+        # A narrow window starts with the chat in view and the sidebar tucked away; a wide one gets back the state
+        # the person left it in.
+        split.set_show_sidebar(False if split.get_collapsed() else self._sidebar_wanted)
+
+    def _on_sidebar_shown(self, split: Adw.OverlaySplitView, _pspec: object) -> None:
+        if not split.get_collapsed():
+            self._sidebar_wanted = split.get_show_sidebar()
+
+    def _reveal_content(self) -> None:
+        """On a narrow window the sidebar floats over the page: slide it away so the page just chosen is in view."""
+        if self._split.get_collapsed():
+            self._split.set_show_sidebar(False)
 
     def _show_initial_page(self) -> None:
         """Open on the main page: the models are loaded when they are first needed, not when the window opens."""
@@ -168,7 +202,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._sidebar.clear_selection()
         self._chat.open_conversation(None)
         self._navigation.pop_to_tag("chat")
-        self._split.set_show_content(True)
+        self._reveal_content()
         self._chat.focus_entry()
 
     def open_conversation(self, conversation_id: int | None) -> None:
@@ -184,7 +218,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_select_conversation(self, conversation_id: int) -> None:
         self._navigation.pop_to_tag("chat")
         self._chat.open_conversation(conversation_id)
-        self._split.set_show_content(True)
+        self._reveal_content()
 
     def _on_delete_conversation(self, conversation_id: int) -> None:
         def delete() -> None:
@@ -207,7 +241,7 @@ class MainWindow(Adw.ApplicationWindow):
     def open_library(self) -> None:
         if self._navigation.get_visible_page().get_tag() != "library":
             self._navigation.push(self._library)
-        self._split.set_show_content(True)
+        self._reveal_content()
         self._library.refresh()
 
     def rebuild_index(self) -> None:

@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gio, GObject, Gtk
 
 from .formatting import is_rtl_text
 
@@ -54,6 +54,7 @@ def window_buttons(translate: Callable[..., str]) -> tuple[Gtk.Button, Gtk.MenuB
     language.set_action_name("app.toggle-language")
 
     menu = Gio.Menu()
+    menu.append(translate("menu.library"), "app.library")
     menu.append(translate("menu.preferences"), "app.preferences")
     menu.append(translate("menu.welcome"), "app.welcome-guide")
     menu.append(translate("menu.about"), "app.about")
@@ -61,3 +62,18 @@ def window_buttons(translate: Callable[..., str]) -> tuple[Gtk.Button, Gtk.MenuB
     primary = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
     primary.set_tooltip_text(translate("menu.tooltip"))
     return language, primary
+
+
+def sidebar_toggle(translate: Callable[..., str], split: Adw.OverlaySplitView) -> Gtk.ToggleButton:
+    """Create a button that shows and hides the conversation sidebar of ``split``.
+
+    It is bound both ways to the split view, so every copy of it (each page header carries one) always shows the
+    same state, whichever of them, or a swipe, changed it. The icon has a mirrored variant that the icon theme
+    picks for right-to-left layouts.
+    """
+    label = translate("sidebar.toggle")
+    button = Gtk.ToggleButton(icon_name="sidebar-show-symbolic", tooltip_text=label)
+    button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    flags = GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE
+    split.bind_property("show-sidebar", button, "active", flags)
+    return button
