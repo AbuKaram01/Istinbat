@@ -736,3 +736,50 @@ def test_the_send_button_stays_dimmed_while_the_input_is_locked_for_the_library(
     assert not chat._entry.get_sensitive() and not chat._send.get_sensitive()
     window.set_busy(None)
     assert chat._entry.get_sensitive() and chat._send.get_sensitive()
+
+
+# -- preferences and library lead to each other ----------------------------------------------------
+
+def test_the_last_row_of_the_preferences_opens_the_library_and_closes_the_dialog(make_app):
+    from istinbat.gui.preferences import PreferencesDialog
+
+    app, services, _ = make_app()
+    window = start(app, services)
+    dialog = PreferencesDialog(window)
+    dialog.present(window)
+    pump(0.3)
+
+    labelled = [b for b in buttons(dialog) if b.get_label()]
+    assert labelled[-1].get_label() == window._t("prefs.library.button")          # At the very end of the dialog.
+
+    labelled[-1].emit("clicked")
+    pump(0.6)
+    assert window.get_visible_dialog() is None
+    assert window._navigation.get_visible_page().get_tag() == "library"
+
+
+def test_the_library_has_a_button_that_opens_the_preferences(make_app):
+    from istinbat.gui.preferences import PreferencesDialog
+
+    app, services, _ = make_app()
+    window = start(app, services)
+    window.open_library()
+    pump(0.3)
+
+    [button] = [b for b in buttons(window._library) if b.get_tooltip_text() == window._t("menu.preferences")]
+    button.emit("clicked")
+    pump(0.4)
+
+    assert isinstance(window.get_visible_dialog(), PreferencesDialog)
+    assert window._navigation.get_visible_page().get_tag() == "library"           # The library stays behind it.
+
+
+def test_the_preferences_button_of_the_library_works_while_books_are_being_indexed(make_app):
+    app, services, _ = make_app()
+    window = start(app, services)
+    window.open_library()
+    window.set_busy("indexing")
+
+    [button] = [b for b in buttons(window._library) if b.get_tooltip_text() == window._t("menu.preferences")]
+    assert button.get_sensitive()
+    window.set_busy(None)

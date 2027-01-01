@@ -81,8 +81,12 @@ class LibraryPage(Adw.NavigationPage):
         self._add_button.connect("clicked", self._on_add_clicked)
         self._index_button = Gtk.Button(label=self._t("library.index"), css_classes=["suggested-action"])
         self._index_button.connect("clicked", lambda _b: self._run(self._services.index_library))
+        preferences = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text=self._t("menu.preferences"))
+        preferences.update_property([Gtk.AccessibleProperty.LABEL], [self._t("menu.preferences")])
+        preferences.connect("clicked", lambda _b: window.get_application().activate_action("preferences", None))
         header = Adw.HeaderBar()
         header.pack_start(window.make_sidebar_toggle())
+        header.pack_end(preferences)
         header.pack_end(self._index_button)
         header.pack_end(self._add_button)
 

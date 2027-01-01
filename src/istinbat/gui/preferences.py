@@ -63,7 +63,11 @@ class PreferencesDialog(Adw.PreferencesDialog):
             after_save=lambda: self._downloads.refresh(),
         )
         self._downloads = ModelDownloadGroup(self, self._services, folder, self.refresh_model_paths)
-        for group in (paths, self._downloads, self._performance_group(), self._general_group(), self._data_group()):
+        groups = (
+            paths, self._downloads, self._performance_group(), self._general_group(), self._data_group(),
+            self._library_group(),
+        )
+        for group in groups:
             page.add(group)
         self.connect("closed", lambda _dialog: self._downloads.detach())
 
@@ -255,6 +259,12 @@ class PreferencesDialog(Adw.PreferencesDialog):
         group.add(self._action_row("prefs.data.delete", "prefs.data.delete.button", self._on_delete_all_clicked, True))
         return group
 
+    def _library_group(self) -> Adw.PreferencesGroup:
+        """The last group: the way on to the library, where the books are added and indexed."""
+        group = Adw.PreferencesGroup()
+        group.add(self._action_row("prefs.library", "prefs.library.button", self._open_library, False))
+        return group
+
     def _action_row(self, key: str, button_key: str, callback: Callable[[], None], destructive: bool) -> Adw.ActionRow:
         row = Adw.ActionRow(title=self._t(key), subtitle=self._t(f"{key}.subtitle"))
         button = Gtk.Button(label=self._t(button_key), valign=Gtk.Align.CENTER)
@@ -323,6 +333,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
             confirm_label=self._t("prefs.data.rebuild.button"), cancel_label=self._t("dialog.cancel"),
             on_confirm=self._rebuild, destructive=False,
         )
+
+    def _open_library(self) -> None:
+        self.close()
+        self._window.open_library()
 
     def _rebuild(self) -> None:
         self.close()

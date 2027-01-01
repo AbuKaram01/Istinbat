@@ -72,6 +72,6 @@ def test_every_key_the_interface_uses_exists_in_both_catalogs():
     used = set()
     for path in pathlib.Path("src/istinbat/gui").glob("*.py"):
         used |= set(pattern.findall(path.read_text(encoding="utf-8")))
-    used |= {f"prefs.data.{name}.subtitle" for name in ("export", "rebuild", "delete")}
+    used |= {f"prefs.data.{name}.subtitle" for name in ("export", "rebuild", "delete")} | {"prefs.library.subtitle"}
     assert sorted(key for key in used if key not in english) == []
     assert sorted(key for key in used if key not in arabic) == []
