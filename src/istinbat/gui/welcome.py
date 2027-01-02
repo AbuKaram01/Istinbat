@@ -3,12 +3,13 @@
 
 """The first-run welcome guide: what Istinbat does, getting the models it needs, then indexing the books.
 
-The guide has four pages::
+The guide has five pages::
 
-    1. Welcome        what the app does, in three lines
-    2. Models         the same download rows as Preferences, with progress and stop
-    3. Finish         what is ready and what is still missing
-    4. Index          buttons that lead on to the Library (add and index books) or to Preferences
+    1. Disclaimer     the notice on accuracy, misuse and liability, and the language switch
+    2. Welcome        what the app does, in three lines
+    3. Models         the same download rows as Preferences, with progress and stop
+    4. Finish         what is ready and what is still missing
+    5. Index          buttons that lead on to the Library (add and index books) or to Preferences
 
 It opens by itself the first time Istinbat starts without models, and from the main menu ("Welcome Guide")
 whenever the user wants it again. Downloads belong to the application's ``DownloadManager``, so pressing Close
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
     from .window import MainWindow
 
 # Positions of the pages in the carousel.
-_PAGE_WELCOME, _PAGE_MODELS, _PAGE_FINISH, _PAGE_INDEX = 0, 1, 2, 3
+_PAGE_DISCLAIMER, _PAGE_WELCOME, _PAGE_MODELS, _PAGE_FINISH, _PAGE_INDEX = 0, 1, 2, 3, 4
 
 _DIALOG_WIDTH = 520
 _DIALOG_HEIGHT = 700
@@ -56,6 +57,21 @@ _FEATURES = (
     ("accessories-dictionary-symbolic", "welcome.feature.books.title", "welcome.feature.books.description"),
     ("system-search-symbolic", "welcome.feature.ask.title", "welcome.feature.ask.description"),
     ("security-high-symbolic", "welcome.feature.private.title", "welcome.feature.private.description"),
+)
+
+# The sections of the disclaimer, in reading order: heading key and text key.
+_DISCLAIMER = (
+    ("welcome.disclaimer.nature.title", "welcome.disclaimer.nature.text"),
+    ("welcome.disclaimer.accuracy.title", "welcome.disclaimer.accuracy.text"),
+    ("welcome.disclaimer.advice.title", "welcome.disclaimer.advice.text"),
+    ("welcome.disclaimer.content.title", "welcome.disclaimer.content.text"),
+    ("welcome.disclaimer.misuse.title", "welcome.disclaimer.misuse.text"),
+    ("welcome.disclaimer.thirdparty.title", "welcome.disclaimer.thirdparty.text"),
+    ("welcome.disclaimer.privacy.title", "welcome.disclaimer.privacy.text"),
+    ("welcome.disclaimer.warranty.title", "welcome.disclaimer.warranty.text"),
+    ("welcome.disclaimer.liability.title", "welcome.disclaimer.liability.text"),
+    ("welcome.disclaimer.law.title", "welcome.disclaimer.law.text"),
+    ("welcome.disclaimer.license.title", "welcome.disclaimer.license.text"),
 )
 
 # What each missing model is called on the last page, by kind.
@@ -90,7 +106,7 @@ class WelcomeDialog(Adw.Dialog):
         self._services = window.services
         self._t: Callable[..., str] = window.services.translate
         super().__init__(title=self._t("welcome.title"), content_width=_DIALOG_WIDTH, content_height=_DIALOG_HEIGHT)
-        self._index = _PAGE_WELCOME
+        self._index = _PAGE_DISCLAIMER
         self._switching_language = False
         self._destination: str | None = None    # The application action to run once the guide has closed.
 
@@ -99,7 +115,9 @@ class WelcomeDialog(Adw.Dialog):
         )
         self._downloads = ModelDownloadGroup(self, self._services, None, self._on_models_changed, flat=True)
         self._downloads.expand_language_models()
-        self._pages = [self._welcome_page(), self._models_page(), self._finish_page(), self._index_page()]
+        self._pages = [
+            self._disclaimer_page(), self._welcome_page(), self._models_page(), self._finish_page(), self._index_page(),
+        ]
         for page in self._pages:
             self._carousel.append(page)
 
@@ -149,6 +167,19 @@ class WelcomeDialog(Adw.Dialog):
         return buttons
 
     # --- Pages ---
+
+    def _disclaimer_page(self) -> Gtk.Widget:
+        """The first page: what the person should know before using the app, and who is responsible for what."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12)
+        box.append(Gtk.Label(label=self._t("welcome.disclaimer.title"), css_classes=["title-1"], wrap=True))
+        box.append(Gtk.Label(label=self._t("welcome.disclaimer.intro"), wrap=True, xalign=0, margin_top=6))
+        self._disclaimer_texts: list[Gtk.Label] = []
+        for title_key, text_key in _DISCLAIMER:
+            box.append(Gtk.Label(label=self._t(title_key), css_classes=["heading"], wrap=True, xalign=0, margin_top=12))
+            text = Gtk.Label(label=self._t(text_key), wrap=True, xalign=0)
+            self._disclaimer_texts.append(text)
+            box.append(text)
+        return _scrolled(box)
 
     def _welcome_page(self) -> Gtk.Widget:
         features = Adw.PreferencesGroup(margin_top=6, margin_bottom=12)
@@ -251,7 +282,7 @@ class WelcomeDialog(Adw.Dialog):
     # --- Navigation ---
 
     def _go(self, index: int) -> None:
-        self._index = max(_PAGE_WELCOME, min(index, _PAGE_INDEX))
+        self._index = max(_PAGE_DISCLAIMER, min(index, _PAGE_INDEX))
         self._carousel.scroll_to(self._pages[self._index], True)
         if self._index == _PAGE_MODELS:
             self._downloads.refresh()
@@ -272,11 +303,13 @@ class WelcomeDialog(Adw.Dialog):
         self.close()
 
     def _sync_buttons(self) -> None:
-        self._back.set_visible(self._index > _PAGE_WELCOME)
-        self._language.set_visible(self._index == _PAGE_WELCOME)
+        self._back.set_visible(self._index > _PAGE_DISCLAIMER)
+        self._language.set_visible(self._index == _PAGE_DISCLAIMER)
         if self._index == _PAGE_INDEX:
             ready = self._services.settings.paths.models_ready()
             self._next.set_label(self._t("welcome.start" if ready else "welcome.close"))
+        elif self._index == _PAGE_DISCLAIMER:
+            self._next.set_label(self._t("welcome.disclaimer.accept"))
         else:
             self._next.set_label(self._t("welcome.next"))
 

@@ -74,16 +74,22 @@ def labels(dialog):
     return dialog._next.get_label(), dialog._back.get_visible()
 
 
+def go_to_the_welcome_page(dialog):
+    """The second page, after the disclaimer, which says what the app does."""
+    dialog._next.emit("clicked")
+    pump(0.2)
+
+
 def go_to_the_finish_page(dialog):
-    """The third page, which says what is ready and what is missing."""
-    for _ in range(2):
+    """The fourth page, which says what is ready and what is missing."""
+    for _ in range(3):
         dialog._next.emit("clicked")
     pump(0.2)
 
 
 def go_to_the_last_page(dialog):
-    """The fourth page, with the buttons that lead on to the Library and Preferences."""
-    for _ in range(3):
+    """The fifth page, with the buttons that lead on to the Library and Preferences."""
+    for _ in range(4):
         dialog._next.emit("clicked")
     pump(0.2)
 
@@ -134,21 +140,103 @@ def test_closing_the_guide_is_remembered_in_the_settings_file(make_app, tmp_path
 
 # -- the pages -------------------------------------------------------------------------------------
 
-def test_the_guide_walks_through_four_pages_with_back_and_next(make_app):
+def test_the_guide_walks_through_five_pages_with_back_and_next(make_app):
     app, services, _ = make_app()
     dialog = guide_of(start(app, services, load=False))
 
-    assert labels(dialog) == ("Next", False)                       # The first page has no Back.
+    assert labels(dialog) == ("I Understand", False)               # The disclaimer comes first and has no Back.
     dialog._next.emit("clicked")
     assert dialog._index == 1 and labels(dialog) == ("Next", True)
     dialog._next.emit("clicked")
     assert dialog._index == 2 and labels(dialog) == ("Next", True)
     dialog._next.emit("clicked")
-    assert dialog._index == 3 and labels(dialog) == ("Close", True)      # Models are missing, so it says Close.
+    assert dialog._index == 3 and labels(dialog) == ("Next", True)
+    dialog._next.emit("clicked")
+    assert dialog._index == 4 and labels(dialog) == ("Close", True)      # Models are missing, so it says Close.
+    dialog._back.emit("clicked")
+    assert dialog._index == 3
     dialog._back.emit("clicked")
     assert dialog._index == 2
     dialog._back.emit("clicked")
-    assert dialog._index == 1
+    dialog._back.emit("clicked")
+    assert dialog._index == 0 and not dialog._back.get_visible()
+
+
+def labels_under(widget):
+    """Every label below ``widget``, in the order they are laid out."""
+    found = []
+    child = widget.get_first_child()
+    while child is not None:
+        if isinstance(child, Gtk.Label):
+            found.append(child)
+        found.extend(labels_under(child))
+        child = child.get_next_sibling()
+    return found
+
+
+def test_the_guide_starts_with_the_disclaimer_and_all_of_its_sections(make_app):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+    texts = [label.get_label() for label in labels_under(dialog._pages[0])]
+
+    assert dialog._index == 0 and texts[0] == "Disclaimer and Terms of Use"
+    headings = [label for label in labels_under(dialog._pages[0]) if "heading" in label.get_css_classes()]
+    assert len(headings) == len(dialog._disclaimer_texts) == 11
+    assert all(text.get_label().strip() for text in dialog._disclaimer_texts)
+
+
+def test_the_disclaimer_covers_accuracy_advice_misuse_warranty_and_liability(make_app):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+    everything = " ".join(label.get_label() for label in labels_under(dialog._pages[0]))
+
+    for phrase in (
+        "can be wrong", "fatwas", "not responsible for any unlawful", "“as is”", "at your own risk", "not liable",
+        "Affero General Public License", "on your own computer",
+    ):
+        assert phrase in everything, phrase
+
+
+def test_the_button_on_the_disclaimer_reads_i_understand_and_moves_on_to_the_welcome_page(make_app):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+
+    assert dialog._next.get_label() == "I Understand"
+    dialog._next.emit("clicked")
+    assert dialog._index == 1 and dialog._next.get_label() == "Next"
+
+
+def test_the_language_switch_sits_on_the_disclaimer_page_only(make_app):
+    app, services, _ = make_app()
+    dialog = guide_of(start(app, services, load=False))
+
+    assert dialog._language.get_visible()
+    go_to_the_welcome_page(dialog)
+    assert not dialog._language.get_visible()
+    dialog._back.emit("clicked")
+    assert dialog._language.get_visible()
+
+
+def test_the_disclaimer_is_in_arabic_when_the_language_is_arabic(make_app):
+    app, services, _ = make_app()
+    services.set_language(Language.AR)
+    dialog = guide_of(start(app, services, load=False))
+    texts = [label.get_label() for label in labels_under(dialog._pages[0])]
+
+    assert texts[0] == "إخلاء المسؤولية وشروط الاستخدام"
+    assert len(dialog._disclaimer_texts) == 11 and all(text.get_label().strip() for text in dialog._disclaimer_texts)
+    assert not any(text.isascii() for text in texts)               # Every line is Arabic, none is left in English.
+
+
+def test_opening_the_guide_again_from_the_menu_starts_at_the_disclaimer(make_app):
+    app, services, _ = make_app()
+    window = start(app, services, load=False)
+    guide_of(window).force_close()
+    pump(0.4)
+
+    app.activate_action("welcome-guide", None)
+    pump(0.5)
+    assert guide_of(window)._index == 0
 
 
 def test_the_library_row_of_the_welcome_page_names_the_book_formats_and_karamtc_for_scans(make_app):
@@ -156,7 +244,7 @@ def test_the_library_row_of_the_welcome_page_names_the_book_formats_and_karamtc_
     dialog = guide_of(start(app, services, load=False))
 
     subtitles = []
-    stack = [dialog._pages[0]]
+    stack = [dialog._pages[1]]                                     # The welcome page, after the disclaimer.
     while stack:
         widget = stack.pop()
         if isinstance(widget, Adw.ActionRow):
@@ -224,7 +312,7 @@ def test_the_last_page_leads_on_to_indexing_with_a_library_and_a_preferences_but
     dialog = guide_of(start(app, services, load=False))
     go_to_the_last_page(dialog)
 
-    assert dialog._index == 3 and dialog._carousel.get_n_pages() == 4
+    assert dialog._index == 4 and dialog._carousel.get_n_pages() == 5
     assert dialog._library_button.get_label() == "Open Library"
     assert dialog._preferences_button.get_label() == "Open Preferences"
     assert dialog._index_status.get_title() == "Index your books"
@@ -380,7 +468,7 @@ def test_switching_the_language_in_the_guide_reopens_it_translated_on_the_new_wi
     assert rebuilt is not window and reopened is not dialog
     assert services.settings.app.language is Language.AR
     assert Gtk.Widget.get_default_direction() == Gtk.TextDirection.RTL
-    assert reopened.get_title() == "مرحباً" and reopened._next.get_label() == "التالي"
+    assert reopened.get_title() == "مرحباً" and reopened._next.get_label() == "فهمت"
     assert reopened._language.get_label() == "English" and reopened._index == 0
 
     reopened._language.emit("clicked")
@@ -474,6 +562,8 @@ def test_the_guide_is_translated_into_arabic(make_app):
     dialog = guide_of(start(app, services, load=False))
 
     assert dialog.get_title() == "مرحباً"
+    assert dialog._next.get_label() == "فهمت"
+    go_to_the_welcome_page(dialog)
     assert dialog._next.get_label() == "التالي"
     go_to_the_finish_page(dialog)
     assert dialog._finish.get_title() == "أوشكنا على الانتهاء" and "نموذج التضمين" in dialog._finish.get_description()

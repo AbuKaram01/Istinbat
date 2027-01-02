@@ -175,6 +175,15 @@ Models load when first needed, not when the window opens.
 [rank-bm25](https://github.com/dorianbrown/rank_bm25) ·
 [GTK 4](https://gtk.org) · [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/)
 
+## Disclaimer
+
+Istinbat drafts its answers with AI models, so an answer can be wrong,
+incomplete or taken out of context. It is never legal, medical, financial
+or religious advice (fatwas included). You are responsible for the books
+you add and for how you use the results, and the software comes without
+warranty. The full notice is the first page of the Welcome Guide (main
+menu, **Welcome Guide**).
+
 ## License
 
 AGPL-3.0-or-later — see [LICENSE](LICENSE).
