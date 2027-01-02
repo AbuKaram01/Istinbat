@@ -108,3 +108,20 @@ def test_the_welcome_guide_starts_unseen_and_the_flag_is_saved(tmp_path):
     settings.app.welcome_done = True
     save_settings(settings, path)
     assert load_settings(path).app.welcome_done is True
+
+
+def test_the_sidebar_starts_open_and_the_choice_is_saved(tmp_path):
+    path = tmp_path / "settings.json"
+    settings = Settings()
+    assert settings.app.sidebar_open is True
+
+    settings.app.sidebar_open = False
+    save_settings(settings, path)
+    assert load_settings(path).app.sidebar_open is False
+
+
+def test_a_sidebar_value_that_is_not_true_or_false_is_ignored(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"app": {"sidebar_open": "no"}}', encoding="utf-8")
+
+    assert load_settings(path).app.sidebar_open is True

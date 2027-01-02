@@ -684,6 +684,46 @@ def test_a_language_change_keeps_the_sidebar_as_the_person_left_it(make_app):
     assert rebuilt is not window and not rebuilt._split.get_show_sidebar()
 
 
+def test_the_window_opens_with_the_sidebar_the_way_it_was_left_last_time(make_app):
+    app, services, _ = make_app()
+    services.settings.app.sidebar_open = False
+    window = start(app, services)
+
+    [toggle] = sidebar_toggles(window)
+    assert not window._split.get_show_sidebar() and not toggle.get_active()
+    toggle.emit("clicked")
+    assert window._split.get_show_sidebar()
+
+
+def test_hiding_and_showing_the_sidebar_is_saved_at_once(make_app, tmp_path):
+    from istinbat.core.settings import load_settings
+
+    app, services, _ = make_app()
+    window = start(app, services)
+    saved = tmp_path / "run0" / "settings.json"
+
+    sidebar_toggles(window)[0].emit("clicked")
+    assert not load_settings(saved).app.sidebar_open
+    sidebar_toggles(window)[0].emit("clicked")
+    assert load_settings(saved).app.sidebar_open
+
+
+def test_a_narrow_window_does_not_overwrite_the_saved_sidebar_choice(make_app, tmp_path):
+    from istinbat.core.settings import load_settings
+
+    app, services, _ = make_app()
+    window = start(app, services)
+    window._split.set_collapsed(True)                         # Tucked away only because the window is narrow...
+    window._split.set_show_sidebar(True)                      # ...and peeked at, then closed again.
+    window._split.set_show_sidebar(False)
+    window._split.set_collapsed(False)
+
+    assert services.settings.app.sidebar_open
+    assert window._split.get_show_sidebar()
+    saved = tmp_path / "run0" / "settings.json"
+    assert not saved.exists() or load_settings(saved).app.sidebar_open
+
+
 # -- the send button -------------------------------------------------------------------------------
 
 def test_the_send_button_is_dimmed_until_there_is_something_to_send(make_app):

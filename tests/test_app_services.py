@@ -99,3 +99,18 @@ def test_removing_a_book_goes_through_the_loaded_engine_so_its_search_index_foll
 
     assert services.remove_book("/books/Alpha.txt") is True
     assert removed == ["/books/Alpha.txt"]
+
+
+def test_the_sidebar_choice_is_saved_for_the_next_start(services, tmp_path):
+    services.set_sidebar_open(False)
+
+    assert not services.settings.app.sidebar_open
+    assert not load_settings(tmp_path / "settings.json").app.sidebar_open
+
+
+def test_repeating_the_same_sidebar_choice_saves_nothing(services, tmp_path):
+    services.set_sidebar_open(False)
+    saved = (tmp_path / "settings.json").stat().st_mtime_ns
+    services.set_sidebar_open(False)
+
+    assert (tmp_path / "settings.json").stat().st_mtime_ns == saved

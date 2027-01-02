@@ -160,11 +160,9 @@ class Application(Adw.Application):
     def _rebuild_window(self, old: MainWindow) -> None:
         """Right-to-left layout only applies to new widgets, so a language change builds a new window."""
         conversation_id = old.current_conversation_id
-        sidebar_wanted = old.sidebar_wanted
         self._apply_direction()
         new = MainWindow(self, self.services)
         self._window = new
-        new.set_sidebar_wanted(sidebar_wanted)
         new.present()
         new.open_conversation(conversation_id)
         old.release_services()

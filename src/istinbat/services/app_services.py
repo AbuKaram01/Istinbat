@@ -97,6 +97,12 @@ class AppServices:
             self.settings.app.welcome_done = True
             self.save_settings()
 
+    def set_sidebar_open(self, is_open: bool) -> None:
+        """Remember whether the person left the conversation sidebar open, for the next start."""
+        if self.settings.app.sidebar_open != is_open:
+            self.settings.app.sidebar_open = is_open
+            self.save_settings()
+
     def indexed_books(self) -> list[str]:
         """Names of the indexed books, known without loading the engine."""
         return indexed_book_names(self.settings)

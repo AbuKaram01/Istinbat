@@ -116,6 +116,7 @@ class AppConfig:
     notify_on_answer: bool = True
     auto_delete_days: int = 0   # Delete conversations idle for this many days; 0 disables.
     welcome_done: bool = False  # The first-run welcome guide has been shown (or was not needed).
+    sidebar_open: bool = True   # The conversation sidebar was left open; only changed on a window wide enough for it.
 
 
 @dataclass

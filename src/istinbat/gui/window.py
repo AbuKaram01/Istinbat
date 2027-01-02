@@ -39,7 +39,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.services = services
         self._t = services.translate
         self._busy: str | None = None
-        self._sidebar_wanted = True    # Whether the person wants the sidebar open on a window wide enough for it.
+        # Whether the person wants the sidebar open on a window wide enough for it: the way they left it last time.
+        self._sidebar_wanted = services.settings.app.sidebar_open
         self._after_load: Callable[[], None] | None = None    # What to do once the models have loaded.
 
         self.set_title("Istinbat")
@@ -68,7 +69,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _build_main(self) -> Adw.OverlaySplitView:
         # On a wide window the sidebar sits beside the chat; on a narrow one it slides over it. Either way the
         # toggle button in the page headers shows and hides it.
-        self._split = Adw.OverlaySplitView()
+        self._split = Adw.OverlaySplitView(show_sidebar=self._sidebar_wanted)
         self._split.connect("notify::collapsed", self._on_split_collapsed)
         self._split.connect("notify::show-sidebar", self._on_sidebar_shown)
         self._sidebar = Sidebar(
@@ -109,16 +110,6 @@ class MainWindow(Adw.ApplicationWindow):
         """A button for a page header that shows and hides the conversation sidebar."""
         return sidebar_toggle(self._t, self._split)
 
-    @property
-    def sidebar_wanted(self) -> bool:
-        """Whether the sidebar is open, or would be if the window were wide enough to show it beside the chat."""
-        return self._sidebar_wanted
-
-    def set_sidebar_wanted(self, wanted: bool) -> None:
-        self._sidebar_wanted = wanted
-        if not self._split.get_collapsed():
-            self._split.set_show_sidebar(wanted)
-
     def _on_split_collapsed(self, split: Adw.OverlaySplitView, _pspec: object) -> None:
         # A narrow window starts with the chat in view and the sidebar tucked away; a wide one gets back the state
         # the person left it in.
@@ -127,6 +118,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_sidebar_shown(self, split: Adw.OverlaySplitView, _pspec: object) -> None:
         if not split.get_collapsed():
             self._sidebar_wanted = split.get_show_sidebar()
+            self.services.set_sidebar_open(self._sidebar_wanted)
 
     def _reveal_content(self) -> None:
         """On a narrow window the sidebar floats over the page: slide it away so the page just chosen is in view."""
